@@ -1180,37 +1180,30 @@
                     date: todayStr,
                     completed: false
                 });
-                await addDoc(getKanbanCollectionRef(), {
-                    title: "Finaliser le budget mensuel",
-                    description: "Vérifier les factures et mettre à jour le tableau.",
-                    status: "todo",
-                    color: "amber",
-                    createdAt: Date.now()
-                });
-                await addDoc(getKanbanCollectionRef(), {
-                    title: "Organiser le planning de la semaine",
-                    description: "",
-                    status: "doing",
-                    color: "indigo",
-                    createdAt: Date.now() - 500
-                });
             } else {
-                state.templates = sampleTemplates.map((t, idx) => ({ id: 'tpl-' + idx, ...t }));
-                state.events = [{
-                    id: 'evt-1',
-                    ...sampleTemplates[1],
-                    date: todayStr,
-                    completed: false
-                }];
-                for (const tpl of state.templates) {
-                    if (tpl.type === 'habit') {
-                        await syncHabitOccurrencesToCalendar(tpl);
+                const now = Date.now();
+                state.templates = sampleTemplates.map((t, i) => ({ ...t, id: 'tpl-demo-' + i, createdAt: now - i * 1000 }));
+                state.events = [
+                    {
+                        id: 'evt-demo-1',
+                        templateId: 'tpl-demo-1',
+                        title: sampleTemplates[1].title,
+                        type: sampleTemplates[1].type,
+                        color: sampleTemplates[1].color,
+                        date: todayStr,
+                        time: sampleTemplates[1].time,
+                        duration: sampleTemplates[1].duration,
+                        description: sampleTemplates[1].description,
+                        attachments: [],
+                        completed: false
                     }
-                }
-                state.kanbanCards = [
-                    { id: 'kb-1', title: "Finaliser le budget mensuel", description: "Vérifier les factures et mettre à jour le tableau.", status: "todo", color: "amber", createdAt: Date.now() },
-                    { id: 'kb-2', title: "Organiser le planning de la semaine", description: "", status: "doing", color: "indigo", createdAt: Date.now() - 500 }
                 ];
+                state.kanbanCards = [
+                    { id: 'kb-1', title: 'Configurer l’espace partagé PC & Mobile', status: 'todo', color: 'indigo', description: '', createdAt: now },
+                    { id: 'kb-2', title: 'Tester la synchronisation temps réel', status: 'doing', color: 'amber', description: '', createdAt: now - 500 },
+                    { id: 'kb-3', title: 'Installer PlanifySync sur Android', status: 'done', color: 'emerald', description: '', createdAt: now - 1000 }
+                ];
+                ensureHabitsScheduled();
                 renderSidebarTemplates();
                 renderAllTemplates();
                 renderCalendar();
@@ -1218,39 +1211,24 @@
             }
         }
 
-        function getRollingDateWindow(centerDate = new Date()) {
-            const dates = [];
-            const base = new Date(centerDate);
-            base.setHours(0, 0, 0, 0);
-            for (let offset = -14; offset <= 42; offset++) {
-                const d = new Date(base);
-                d.setDate(base.getDate() + offset);
-                dates.push(d);
-            }
-            return dates;
-        }
-
-        async function syncHabitOccurrencesToCalendar(habitTpl, referenceDate = state.currentDate) {
+        async function syncHabitOccurrencesToCalendar(habitTpl, referenceDate = new Date()) {
             if (!habitTpl || habitTpl.type !== 'habit') return;
-            const daysSet = new Set(habitTpl.daysOfWeek || []);
-            const windowDates = getRollingDateWindow(referenceDate);
-            const targetISOs = new Set();
+            const days = Array.isArray(habitTpl.daysOfWeek) && habitTpl.daysOfWeek.length > 0
+                ? habitTpl.daysOfWeek
+                : [1, 2, 3, 4, 5];
+            const weekDays = getWeekDays(referenceDate);
 
-            windowDates.forEach(d => {
-                if (daysSet.has(d.getDay())) {
-                    targetISOs.add(formatDateISO(d));
-                }
-            });
-
-            const existingForHabit = state.events.filter(ev => ev.habitId === habitTpl.id);
-            const existingByDate = new Map();
-            existingForHabit.forEach(ev => existingByDate.set(ev.date, ev));
-
-            for (const dateISO of targetISOs) {
-                const existing = existingByDate.get(dateISO);
-                if (!existing) {
-                    const newEvent = {
+            for (const dayObj of weekDays) {
+                if (!days.includes(dayObj.getDay())) continue;
+                const dateISO = formatDateISO(dayObj);
+                const exists = state.events.some(ev =>
+                    ev.date === dateISO &&
+                    (ev.habitId === habitTpl.id || ev.templateId === habitTpl.id || (ev.type === 'habit' && ev.title === habitTpl.title))
+                );
+                if (!exists) {
+                    await createScheduledEvent({
                         habitId: habitTpl.id,
+                        templateId: habitTpl.id,
                         title: habitTpl.title,
                         type: 'habit',
                         color: habitTpl.color || 'emerald',
@@ -1260,81 +1238,815 @@
                         description: habitTpl.description || '',
                         attachments: habitTpl.attachments || [],
                         completed: false
-                    };
-                    if (db && currentUser) {
-                        await addDoc(getEventsCollectionRef(), newEvent);
-                    } else {
-                        state.events.push({ id: 'evt-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6), ...newEvent });
-                    }
-                } else {
-                    const updates = {
-                        title: habitTpl.title,
-                        color: habitTpl.color || 'emerald',
-                        time: habitTpl.time || '08:00',
-                        duration: habitTpl.duration || 60,
-                        description: habitTpl.description || '',
-                        attachments: habitTpl.attachments || []
-                    };
-                    if (db && currentUser) {
-                        await updateDoc(doc(getEventsCollectionRef(), existing.id), updates);
-                    } else {
-                        Object.assign(existing, updates);
-                    }
+                    });
                 }
-            }
-
-            const todayISO = formatDateISO(new Date());
-            for (const ev of existingForHabit) {
-                if (!targetISOs.has(ev.date) && ev.date >= todayISO) {
-                    if (db && currentUser) {
-                        await deleteDoc(doc(getEventsCollectionRef(), ev.id));
-                    } else {
-                        state.events = state.events.filter(item => item.id !== ev.id);
-                    }
-                }
-            }
-
-            if (!db || !currentUser) {
-                renderCalendar();
             }
         }
 
         async function ensureHabitsScheduled() {
-            const habits = state.templates.filter(t => t.type === 'habit' && Array.isArray(t.daysOfWeek) && t.daysOfWeek.length > 0);
-            const activeHabitIds = new Set(habits.map(h => h.id));
-            const activeHabitSignatures = new Set(habits.map(h => `${h.title}__${h.time || '08:00'}`));
+            const activeHabitIds = new Set(
+                state.templates.filter(t => t.type === 'habit').map(t => t.id)
+            );
+            const activeHabitKeys = new Set(
+                state.templates.filter(t => t.type === 'habit').map(t => `${t.title}::${t.color || 'emerald'}`)
+            );
 
-            // Supprime dans le calendrier toute occurrence d'habitude orpheline (absente de la liste des habitudes)
-            const orphanHabitEvents = state.events.filter(ev => {
+            // Nettoie les habitudes orphelines qui n'existent plus dans la liste des modèles
+            const orphanHabits = state.events.filter(ev => {
                 if (ev.type !== 'habit') return false;
-                if (ev.habitId && !activeHabitIds.has(ev.habitId)) return true;
-                if (!ev.habitId && !activeHabitSignatures.has(`${ev.title}__${ev.time || '08:00'}`)) return true;
-                return false;
+                if (ev.habitId) return !activeHabitIds.has(ev.habitId);
+                if (ev.templateId) return !activeHabitIds.has(ev.templateId);
+                return !activeHabitKeys.has(`${ev.title}::${ev.color || 'emerald'}`);
             });
 
-            for (const orphan of orphanHabitEvents) {
+            for (const orphan of orphanHabits) {
                 if (db && currentUser) {
                     try {
                         await deleteDoc(doc(getEventsCollectionRef(), orphan.id));
                     } catch (err) {
-                        console.warn("Suppression habitude orpheline ignorée:", err);
+                        console.warn("Erreur suppression habitude orpheline:", err);
                     }
                 } else {
-                    state.events = state.events.filter(item => item.id !== orphan.id);
+                    state.events = state.events.filter(e => e.id !== orphan.id);
                 }
             }
 
-            for (const h of habits) {
-                await syncHabitOccurrencesToCalendar(h, state.currentDate);
+            const habits = state.templates.filter(t => t.type === 'habit');
+            for (const habit of habits) {
+                await syncHabitOccurrencesToCalendar(habit, state.currentDate);
             }
+            renderCalendar();
+        }
 
-            if ((!db || !currentUser) && orphanHabitEvents.length > 0) {
+        async function createScheduledEvent(eventData) {
+            if (db && currentUser) {
+                await addDoc(getEventsCollectionRef(), eventData);
+            } else {
+                state.events.push({
+                    id: 'evt-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+                    ...eventData
+                });
                 renderCalendar();
             }
         }
 
-        async function moveScheduledEvent(eventId, newDateISO, newTimeStr) {
-            const ev = state.events.find(item => item.id === eventId);
+        // ---------------------------------------------------------------------
+        // NAVIGATION ONGLETS & AFFICHAGE CALENDRIER (JOUR / SEMAINE)
+        // ---------------------------------------------------------------------
+        window.switchTab = function(tabName) {
+            const validTabs = ['planning', 'tasks', 'kanban', 'settings'];
+            const targetTab = validTabs.includes(tabName) ? tabName : 'planning';
+            state.activeTab = targetTab;
+
+            validTabs.forEach(t => {
+                const section = document.getElementById(`view-${t}`);
+                if (section) {
+                    section.classList.toggle('hidden', t !== targetTab);
+                }
+
+                const deskBtn = document.getElementById(`nav-desk-${t}`);
+                if (deskBtn) {
+                    deskBtn.className = t === targetTab
+                        ? "nav-tab-desk flex items-center space-x-2 px-4 py-2 rounded-lg text-sm font-semibold bg-white text-indigo-600 shadow-sm transition"
+                        : "nav-tab-desk flex items-center space-x-2 px-4 py-2 rounded-lg text-sm font-medium text-slate-600 hover:text-slate-900 transition";
+                }
+
+                const mobBtn = document.getElementById(`nav-mob-${t}`);
+                if (mobBtn) {
+                    mobBtn.className = t === targetTab
+                        ? "nav-tab-mob flex flex-col items-center justify-center py-1.5 px-1 rounded-xl bg-indigo-50 text-indigo-600 font-bold transition"
+                        : "nav-tab-mob flex flex-col items-center justify-center py-1.5 px-1 rounded-xl text-slate-500 font-medium transition";
+                }
+            });
+
+            const labels = {
+                planning: 'Planning',
+                tasks: 'Tâches & Hab.',
+                kanban: 'Kanban',
+                settings: 'Synchro'
+            };
+            const badge = document.getElementById('mobile-active-section-badge');
+            if (badge) badge.textContent = labels[targetTab] || 'Planning';
+
+            if (targetTab === 'planning') {
+                renderCalendar();
+                renderSidebarTemplates();
+            } else if (targetTab === 'tasks') {
+                renderAllTemplates();
+            } else if (targetTab === 'kanban') {
+                renderKanbanBoard();
+            } else if (targetTab === 'settings') {
+                updateNotificationBadge();
+                initSavedSpaceUI();
+            }
+            lucide.createIcons();
+        };
+
+        window.setCalendarMode = function(mode) {
+            if (mode !== 'day' && mode !== 'week') return;
+            state.calendarMode = mode;
+            renderCalendar();
+            if (mode === 'week') {
+                ensureHabitsScheduled();
+            }
+        };
+
+        window.navigateDate = function(direction) {
+            const step = Number(direction) || 0;
+            const next = new Date(state.currentDate);
+            if (state.calendarMode === 'week') {
+                next.setDate(next.getDate() + step * 7);
+            } else {
+                next.setDate(next.getDate() + step);
+            }
+            state.currentDate = next;
+            renderCalendar();
+            ensureHabitsScheduled();
+        };
+
+        window.goToToday = function() {
+            state.currentDate = new Date();
+            renderCalendar();
+            ensureHabitsScheduled();
+        };
+
+        function renderCalendar() {
+            const container = document.getElementById('calendar-container');
+            const labelEl = document.getElementById('calendar-current-label');
+            if (!container || !labelEl) return;
+
+            const modeBtnDay = document.getElementById('btn-mode-day');
+            const modeBtnWeek = document.getElementById('btn-mode-week');
+            if (modeBtnDay && modeBtnWeek) {
+                if (state.calendarMode === 'day') {
+                    modeBtnDay.className = "px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition bg-white text-indigo-600 shadow-sm";
+                    modeBtnWeek.className = "px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium text-slate-600 hover:text-slate-900 transition";
+                } else {
+                    modeBtnWeek.className = "px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition bg-white text-indigo-600 shadow-sm";
+                    modeBtnDay.className = "px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium text-slate-600 hover:text-slate-900 transition";
+                }
+            }
+
+            if (state.calendarMode === 'day') {
+                const dateISO = formatDateISO(state.currentDate);
+                const formatted = state.currentDate.toLocaleDateString('fr-FR', {
+                    weekday: 'long', day: 'numeric', month: 'long', year: 'numeric'
+                });
+                labelEl.textContent = formatted;
+                container.innerHTML = renderDayViewHTML(dateISO);
+            } else {
+                const weekDays = getWeekDays(state.currentDate);
+                const firstDay = weekDays[0];
+                const lastDay = weekDays[6];
+                const sameMonth = firstDay.getMonth() === lastDay.getMonth();
+                labelEl.textContent = sameMonth
+                    ? `${firstDay.getDate()} – ${lastDay.getDate()} ${lastDay.toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' })}`
+                    : `${firstDay.getDate()} ${firstDay.toLocaleDateString('fr-FR', { month: 'short' })} – ${lastDay.getDate()} ${lastDay.toLocaleDateString('fr-FR', { month: 'short', year: 'numeric' })}`;
+                container.innerHTML = renderWeekViewHTML(weekDays);
+            }
+
+            lucide.createIcons();
+        }
+
+        function getWeekDays(refDate) {
+            const d = new Date(refDate);
+            d.setHours(0, 0, 0, 0);
+            const day = d.getDay();
+            const diffToMonday = day === 0 ? -6 : 1 - day;
+            const monday = new Date(d);
+            monday.setDate(d.getDate() + diffToMonday);
+
+            const days = [];
+            for (let i = 0; i < 7; i++) {
+                const item = new Date(monday);
+                item.setDate(monday.getDate() + i);
+                days.push(item);
+            }
+            return days;
+        }
+
+        function renderDayViewHTML(dateISO) {
+            const dayEvents = state.events
+                .filter(ev => ev.date === dateISO)
+                .sort((a, b) => (a.time || '00:00').localeCompare(b.time || '00:00'));
+
+            const hours = [];
+            for (let h = 6; h <= 22; h++) {
+                const hh = String(h).padStart(2, '0');
+                const slotTime = `${hh}:00`;
+                const slotEvents = dayEvents.filter(ev => (ev.time || '09:00').startsWith(`${hh}:`));
+                hours.push(`
+                    <div class="flex border-b border-slate-100 min-h-[68px] transition"
+                         ondragover="handleCalendarDragOver(event)"
+                         ondragleave="handleCalendarDragLeave(event)"
+                         ondrop="handleCalendarDrop(event, '${dateISO}', '${slotTime}')">
+                        <div class="w-14 sm:w-16 py-2 px-2 text-right text-[11px] font-semibold text-slate-400 border-r border-slate-100 shrink-0 select-none">
+                            ${slotTime}
+                        </div>
+                        <div class="flex-1 p-1.5 space-y-1.5">
+                            ${slotEvents.map(ev => renderEventChipHTML(ev)).join('')}
+                        </div>
+                    </div>
+                `);
+            }
+
+            const clearBtnHTML = dayEvents.length > 0
+                ? `<button type="button" onclick="openClearDayModal('${dateISO}')" class="w-full py-2.5 px-4 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold flex items-center justify-center gap-1.5 transition">
+                        <i data-lucide="trash-2" class="w-4 h-4"></i>
+                        <span>Tout supprimer pour cette journée (${dayEvents.length})</span>
+                   </button>`
+                : '';
+
+            return `
+                <div class="p-3 sm:p-5 max-w-4xl mx-auto space-y-4">
+                    <div class="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
+                        ${hours.join('')}
+                    </div>
+                    ${clearBtnHTML}
+                </div>
+            `;
+        }
+
+        function renderWeekViewHTML(weekDays) {
+            const todayISO = formatDateISO(new Date());
+
+            const columnsHTML = weekDays.map(dayObj => {
+                const dateISO = formatDateISO(dayObj);
+                const isToday = dateISO === todayISO;
+                const dayName = dayObj.toLocaleDateString('fr-FR', { weekday: 'short' });
+                const dayNum = dayObj.getDate();
+                const dayEvents = state.events
+                    .filter(ev => ev.date === dateISO)
+                    .sort((a, b) => (a.time || '00:00').localeCompare(b.time || '00:00'));
+
+                return `
+                    <div class="flex flex-col bg-white rounded-2xl border ${isToday ? 'border-indigo-400 ring-2 ring-indigo-100' : 'border-slate-200'} shadow-2xs min-h-[320px] transition"
+                         ondragover="handleCalendarDragOver(event)"
+                         ondragleave="handleCalendarDragLeave(event)"
+                         ondrop="handleCalendarDrop(event, '${dateISO}', '09:00')">
+                        <div class="px-3 py-2.5 border-b border-slate-100 flex items-center justify-between ${isToday ? 'bg-indigo-50/70 rounded-t-2xl' : ''}">
+                            <div class="flex items-center gap-1.5">
+                                <span class="text-xs font-bold uppercase ${isToday ? 'text-indigo-600' : 'text-slate-500'}">${dayName}</span>
+                                <span class="w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold ${isToday ? 'bg-indigo-600 text-white' : 'text-slate-800'}">${dayNum}</span>
+                            </div>
+                            <span class="text-[11px] font-semibold text-slate-400">${dayEvents.length}</span>
+                        </div>
+                        <div class="flex-1 p-2 space-y-2">
+                            ${dayEvents.length > 0
+                                ? dayEvents.map(ev => renderEventChipHTML(ev)).join('')
+                                : `<div class="h-full min-h-[140px] border border-dashed border-slate-200/80 rounded-xl flex items-center justify-center text-[11px] text-slate-400 text-center px-2">
+                                        Glissez une tâche ici
+                                   </div>`
+                            }
+                        </div>
+                        ${dayEvents.length > 0 ? `
+                            <div class="p-2 border-t border-slate-100">
+                                <button type="button" onclick="openClearDayModal('${dateISO}')" class="w-full py-1.5 px-2 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-semibold flex items-center justify-center gap-1 transition">
+                                    <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                                    <span>Tout supprimer</span>
+                                </button>
+                            </div>
+                        ` : ''}
+                    </div>
+                `;
+            }).join('');
+
+            return `
+                <div class="p-3 sm:p-5 overflow-x-auto">
+                    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-3 min-w-full">
+                        ${columnsHTML}
+                    </div>
+                </div>
+            `;
+        }
+
+        function renderEventChipHTML(ev) {
+            const c = COLOR_MAP[ev.color] || COLOR_MAP.indigo;
+            const completedClass = ev.completed ? 'line-through opacity-65' : '';
+            const durationLabel = ev.duration ? `${ev.duration}m` : '';
+            return `
+                <div draggable="true"
+                     ondragstart="handleEventDragStart(event, '${ev.id}')"
+                     ondragend="handleDragEnd(event)"
+                     onclick="openEventDetail('${ev.id}')"
+                     class="rounded-xl border ${c.border} ${c.bg} p-2 cursor-pointer hover:shadow-xs transition select-none space-y-1">
+                    <div class="flex items-center justify-between gap-1.5">
+                        <div class="flex items-center gap-1.5 min-w-0">
+                            <button type="button"
+                                    onclick="event.stopPropagation(); toggleEventComplete('${ev.id}')"
+                                    class="w-4 h-4 rounded-full border ${c.border} bg-white flex items-center justify-center shrink-0 hover:scale-105 transition"
+                                    title="Marquer comme terminé">
+                                ${ev.completed ? `<span class="w-2.5 h-2.5 rounded-full ${c.dot}"></span>` : ''}
+                            </button>
+                            <span class="text-[11px] font-bold ${c.text} truncate ${completedClass}">${escapeHTML(ev.title || 'Sans titre')}</span>
+                        </div>
+                        <span class="text-[10px] font-semibold text-slate-500 shrink-0">${escapeHTML(ev.time || '09:00')}</span>
+                    </div>
+                    <div class="flex items-center justify-between text-[10px] text-slate-500 pl-5">
+                        <span>${ev.type === 'habit' ? 'Habitude' : 'Tâche'}</span>
+                        ${durationLabel ? `<span>${durationLabel}</span>` : ''}
+                    </div>
+                </div>
+            `;
+        }
+
+        // ---------------------------------------------------------------------
+        // BIBLIOTHÈQUE DES TÂCHES & HABITUDES + MODALE CRÉATION / ÉDITION
+        // ---------------------------------------------------------------------
+        window.setSidebarFilter = function(filter) {
+            state.sidebarFilter = filter;
+            ['all', 'task', 'habit'].forEach(f => {
+                const btn = document.getElementById(`sb-filter-${f}`);
+                if (!btn) return;
+                btn.className = f === filter
+                    ? "sb-filter flex-1 py-1 text-xs font-semibold rounded-lg bg-white text-indigo-600 shadow-sm"
+                    : "sb-filter flex-1 py-1 text-xs font-medium rounded-lg text-slate-600 hover:bg-white/60";
+            });
+            renderSidebarTemplates();
+        };
+
+        window.setMainListFilter = function(filter) {
+            state.mainListFilter = filter;
+            ['all', 'task', 'habit'].forEach(f => {
+                const btn = document.getElementById(`ml-filter-${f}`);
+                if (!btn) return;
+                btn.className = f === filter
+                    ? "ml-filter px-4 py-1.5 rounded-lg text-sm font-semibold bg-white text-indigo-600 shadow-sm transition"
+                    : "ml-filter px-4 py-1.5 rounded-lg text-sm font-medium text-slate-600 hover:text-slate-900 transition";
+            });
+            renderAllTemplates();
+        };
+
+        function renderSidebarTemplates() {
+            const listEl = document.getElementById('sidebar-templates-list');
+            if (!listEl) return;
+
+            const filtered = state.templates.filter(t => {
+                if (state.sidebarFilter === 'all') return true;
+                return t.type === state.sidebarFilter;
+            });
+
+            if (filtered.length === 0) {
+                listEl.innerHTML = `<div class="text-center py-8 text-xs text-slate-400">Aucun élément dans cette catégorie.</div>`;
+                lucide.createIcons();
+                return;
+            }
+
+            listEl.innerHTML = filtered.map(tpl => {
+                const c = COLOR_MAP[tpl.color] || COLOR_MAP.indigo;
+                const daysLabel = tpl.type === 'habit' && Array.isArray(tpl.daysOfWeek)
+                    ? tpl.daysOfWeek.map(d => DAY_SHORT_NAMES[d]).filter(Boolean).join(', ')
+                    : '';
+
+                return `
+                    <div draggable="true"
+                         ondragstart="handleTemplateDragStart(event, '${tpl.id}')"
+                         ondragend="handleDragEnd(event)"
+                         class="rounded-xl border ${c.border} ${c.bg} p-3 cursor-grab active:cursor-grabbing hover:shadow-xs transition select-none space-y-1.5">
+                        <div class="flex items-start justify-between gap-2">
+                            <div class="flex items-center gap-2 min-w-0">
+                                <span class="w-2.5 h-2.5 rounded-full ${c.dot} shrink-0"></span>
+                                <h3 class="text-xs font-bold ${c.text} truncate">${escapeHTML(tpl.title)}</h3>
+                            </div>
+                            <button type="button" onclick="event.stopPropagation(); openSchedulePrompt('${tpl.id}')" class="p-1 text-slate-500 hover:text-indigo-600 rounded-lg transition shrink-0" title="Planifier">
+                                <i data-lucide="calendar-plus" class="w-3.5 h-3.5"></i>
+                            </button>
+                        </div>
+                        <div class="flex items-center justify-between text-[10px] font-semibold text-slate-500 pl-4">
+                            <span>${tpl.type === 'habit' ? 'Habitude' : 'Tâche'} • ${tpl.time || '09:00'} (${tpl.duration || 60}m)</span>
+                            ${daysLabel ? `<span class="text-emerald-700 font-bold truncate max-w-[110px]">${daysLabel}</span>` : ''}
+                        </div>
+                    </div>
+                `;
+            }).join('');
+
+            lucide.createIcons();
+        }
+
+        function renderAllTemplates() {
+            const gridEl = document.getElementById('main-templates-grid');
+            if (!gridEl) return;
+
+            const query = (document.getElementById('search-templates')?.value || '').trim().toLowerCase();
+            const filtered = state.templates.filter(t => {
+                if (state.mainListFilter !== 'all' && t.type !== state.mainListFilter) return false;
+                if (query) {
+                    const hay = `${t.title || ''} ${t.description || ''}`.toLowerCase();
+                    if (!hay.includes(query)) return false;
+                }
+                return true;
+            });
+
+            if (filtered.length === 0) {
+                gridEl.innerHTML = `
+                    <div class="col-span-full bg-white rounded-2xl border border-slate-200 p-8 text-center space-y-2">
+                        <p class="text-sm font-semibold text-slate-700">Aucune tâche ou habitude trouvée</p>
+                        <p class="text-xs text-slate-500">Cliquez sur « Créer une tâche / habitude » pour ajouter votre premier modèle.</p>
+                    </div>
+                `;
+                lucide.createIcons();
+                return;
+            }
+
+            gridEl.innerHTML = filtered.map(tpl => {
+                const c = COLOR_MAP[tpl.color] || COLOR_MAP.indigo;
+                const daysText = tpl.type === 'habit' && Array.isArray(tpl.daysOfWeek) && tpl.daysOfWeek.length > 0
+                    ? tpl.daysOfWeek.map(d => DAY_SHORT_NAMES[d]).filter(Boolean).join(', ')
+                    : '';
+
+                return `
+                    <div class="bg-white rounded-2xl border border-slate-200 hover:border-indigo-200 p-4 shadow-2xs flex flex-col justify-between gap-4 transition">
+                        <div class="space-y-2">
+                            <div class="flex items-center justify-between gap-2">
+                                <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold ${c.bg} ${c.text}">
+                                    ${tpl.type === 'habit' ? 'Habitude' : 'Tâche'}
+                                </span>
+                                <span class="text-xs font-semibold text-slate-500">${tpl.time || '09:00'} • ${tpl.duration || 60} min</span>
+                            </div>
+                            <h3 class="font-bold text-base text-slate-900 break-words">${escapeHTML(tpl.title)}</h3>
+                            ${daysText ? `<p class="text-xs font-semibold text-emerald-700">Jours : ${escapeHTML(daysText)}</p>` : ''}
+                            ${tpl.description ? `<p class="text-xs text-slate-600 line-clamp-3 whitespace-pre-wrap">${linkifyText(escapeHTML(tpl.description))}</p>` : ''}
+                        </div>
+                        <div class="pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
+                            <button type="button" onclick="openSchedulePrompt('${tpl.id}')" class="px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-semibold flex items-center gap-1.5 transition">
+                                <i data-lucide="calendar-plus" class="w-3.5 h-3.5"></i>
+                                <span>Planifier</span>
+                            </button>
+                            <div class="flex items-center gap-1">
+                                <button type="button" onclick="openTaskModal(state.templates.find(x => x.id === '${tpl.id}'), null, null, 'template')" class="p-2 text-slate-500 hover:text-indigo-600 hover:bg-slate-100 rounded-xl transition" title="Modifier">
+                                    <i data-lucide="pencil" class="w-4 h-4"></i>
+                                </button>
+                                <button type="button" onclick="deleteTemplateItem('${tpl.id}')" class="p-2 text-slate-500 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition" title="Supprimer">
+                                    <i data-lucide="trash-2" class="w-4 h-4"></i>
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+
+            lucide.createIcons();
+        }
+
+        window.openTaskModal = function(item = null, presetDate = null, presetTime = null, mode = 'template') {
+            const modal = document.getElementById('task-form-modal');
+            const titleEl = document.getElementById('modal-form-title');
+            const dateWrapper = document.getElementById('task-event-date-wrapper');
+
+            document.getElementById('edit-item-id').value = item ? item.id : '';
+            document.getElementById('edit-item-mode').value = mode;
+            document.getElementById('field-title').value = item ? (item.title || '') : '';
+            document.getElementById('field-description').value = item ? (item.description || '') : '';
+            document.getElementById('field-time').value = presetTime || (item && item.time) || '09:00';
+            document.getElementById('field-duration').value = String((item && item.duration) || 60);
+            document.getElementById('field-habit-time').value = (item && item.time) || '08:00';
+            document.getElementById('field-habit-duration').value = String((item && item.duration) || 60);
+
+            if (mode === 'event') {
+                dateWrapper.classList.remove('hidden');
+                document.getElementById('field-date').value = presetDate || (item && item.date) || formatDateISO(state.currentDate);
+                titleEl.textContent = "Modifier le créneau planifié";
+            } else {
+                dateWrapper.classList.add('hidden');
+                titleEl.textContent = item ? "Modifier la tâche / habitude" : "Nouvelle tâche / habitude";
+            }
+
+            const type = (item && item.type) || 'task';
+            selectTaskType(type);
+            selectColor((item && item.color) || 'indigo');
+
+            state.selectedHabitDays = Array.isArray(item && item.daysOfWeek) && item.daysOfWeek.length > 0
+                ? [...item.daysOfWeek]
+                : [1, 2, 3, 4, 5];
+            renderHabitDayButtons();
+
+            state.tempAttachments = Array.isArray(item && item.attachments) ? [...item.attachments] : [];
+            renderTempAttachments();
+
+            modal.classList.remove('hidden');
+            lucide.createIcons();
+        };
+
+        window.closeTaskModal = function() {
+            document.getElementById('task-form-modal').classList.add('hidden');
+            state.tempAttachments = [];
+        };
+
+        window.selectTaskType = function(type) {
+            document.getElementById('field-type').value = type;
+            const btnTask = document.getElementById('type-btn-task');
+            const btnHabit = document.getElementById('type-btn-habit');
+            const habitSec = document.getElementById('habit-schedule-section');
+            const taskSec = document.getElementById('task-schedule-section');
+
+            if (type === 'habit') {
+                btnHabit.className = "py-1.5 text-xs font-semibold rounded-lg bg-white text-emerald-700 shadow-sm transition";
+                btnTask.className = "py-1.5 text-xs font-medium rounded-lg text-slate-600 transition";
+                habitSec.classList.remove('hidden');
+                taskSec.classList.add('hidden');
+            } else {
+                btnTask.className = "py-1.5 text-xs font-semibold rounded-lg bg-white text-indigo-600 shadow-sm transition";
+                btnHabit.className = "py-1.5 text-xs font-medium rounded-lg text-slate-600 transition";
+                habitSec.classList.add('hidden');
+                taskSec.classList.remove('hidden');
+            }
+        };
+
+        window.selectColor = function(color) {
+            document.getElementById('field-color').value = color;
+            document.querySelectorAll('.color-dot').forEach(dot => {
+                const isSelected = dot.getAttribute('data-color') === color;
+                dot.className = isSelected
+                    ? `color-dot w-7 h-7 rounded-full bg-${color}-500 ring-2 ring-offset-2 ring-${color}-500 transition`
+                    : `color-dot w-7 h-7 rounded-full bg-${dot.getAttribute('data-color')}-500 opacity-75 hover:opacity-100 transition`;
+            });
+        };
+
+        function renderHabitDayButtons() {
+            document.querySelectorAll('.habit-day-btn').forEach(btn => {
+                const d = Number(btn.getAttribute('data-day'));
+                const active = state.selectedHabitDays.includes(d);
+                btn.className = active
+                    ? "habit-day-btn py-2 rounded-xl text-xs font-bold border border-emerald-600 bg-emerald-600 text-white transition"
+                    : "habit-day-btn py-2 rounded-xl text-xs font-bold border border-slate-200 bg-white text-slate-600 transition";
+            });
+        }
+
+        window.toggleHabitDay = function(dayNum) {
+            const idx = state.selectedHabitDays.indexOf(dayNum);
+            if (idx >= 0) {
+                if (state.selectedHabitDays.length > 1) {
+                    state.selectedHabitDays.splice(idx, 1);
+                }
+            } else {
+                state.selectedHabitDays.push(dayNum);
+            }
+            renderHabitDayButtons();
+        };
+
+        window.setHabitPresetDays = function(daysArr) {
+            state.selectedHabitDays = [...daysArr];
+            renderHabitDayButtons();
+        };
+
+        window.handleFileSelection = function(event) {
+            const files = Array.from(event.target.files || []);
+            for (const file of files) {
+                if (file.size > 700 * 1024 && !file.type.startsWith('image/')) {
+                    showToast(`Fichier trop volumineux (>700 Ko) : ${file.name}`);
+                    continue;
+                }
+                const reader = new FileReader();
+                reader.onload = () => {
+                    state.tempAttachments.push({
+                        name: file.name,
+                        type: file.type || 'application/octet-stream',
+                        dataUrl: reader.result
+                    });
+                    renderTempAttachments();
+                };
+                reader.readAsDataURL(file);
+            }
+            event.target.value = '';
+        };
+
+        function renderTempAttachments() {
+            const container = document.getElementById('form-attachments-list');
+            if (!container) return;
+            if (state.tempAttachments.length === 0) {
+                container.innerHTML = '';
+                return;
+            }
+            container.innerHTML = state.tempAttachments.map((att, index) => `
+                <div class="flex items-center justify-between bg-slate-100 px-3 py-1.5 rounded-xl text-xs">
+                    <span class="font-medium text-slate-700 truncate">${escapeHTML(att.name)}</span>
+                    <button type="button" onclick="removeTempAttachment(${index})" class="text-rose-600 hover:text-rose-800 font-bold ml-2">×</button>
+                </div>
+            `).join('');
+        }
+
+        window.removeTempAttachment = function(index) {
+            state.tempAttachments.splice(index, 1);
+            renderTempAttachments();
+        };
+
+        window.handleSaveTask = async function(e) {
+            e.preventDefault();
+            const id = document.getElementById('edit-item-id').value;
+            const mode = document.getElementById('edit-item-mode').value;
+            const title = document.getElementById('field-title').value.trim();
+            if (!title) return;
+
+            const type = document.getElementById('field-type').value;
+            const color = document.getElementById('field-color').value;
+            const description = document.getElementById('field-description').value.trim();
+            const isHabit = type === 'habit';
+            const time = isHabit ? document.getElementById('field-habit-time').value : document.getElementById('field-time').value;
+            const duration = Number(isHabit ? document.getElementById('field-habit-duration').value : document.getElementById('field-duration').value) || 60;
+            const daysOfWeek = isHabit ? [...state.selectedHabitDays] : [];
+            const attachments = [...state.tempAttachments];
+
+            closeTaskModal();
+
+            if (mode === 'event' && id) {
+                const date = document.getElementById('field-date').value || formatDateISO(state.currentDate);
+                const updates = { title, type, color, description, time, duration, date, attachments };
+                if (db && currentUser) {
+                    await updateDoc(doc(getEventsCollectionRef(), id), updates);
+                } else {
+                    const ev = state.events.find(item => item.id === id);
+                    if (ev) Object.assign(ev, updates);
+                    renderCalendar();
+                }
+                showToast("Créneau mis à jour.");
+                return;
+            }
+
+            if (id) {
+                const updates = { title, type, color, description, time, duration, daysOfWeek, attachments };
+                if (db && currentUser) {
+                    await updateDoc(doc(getTemplatesCollectionRef(), id), updates);
+                } else {
+                    const tpl = state.templates.find(item => item.id === id);
+                    if (tpl) Object.assign(tpl, updates);
+                    renderSidebarTemplates();
+                    renderAllTemplates();
+                }
+                if (isHabit) {
+                    await syncHabitOccurrencesToCalendar({ id, ...updates }, state.currentDate);
+                }
+                showToast("Modèle mis à jour.");
+            } else {
+                const newTpl = {
+                    title, type, color, description, time, duration, daysOfWeek, attachments,
+                    createdAt: Date.now()
+                };
+                if (db && currentUser) {
+                    const docRef = await addDoc(getTemplatesCollectionRef(), newTpl);
+                    if (isHabit) {
+                        await syncHabitOccurrencesToCalendar({ id: docRef.id, ...newTpl }, state.currentDate);
+                    }
+                } else {
+                    const localTpl = { id: 'tpl-' + Date.now(), ...newTpl };
+                    state.templates.unshift(localTpl);
+                    if (isHabit) {
+                        await syncHabitOccurrencesToCalendar(localTpl, state.currentDate);
+                    }
+                    renderSidebarTemplates();
+                    renderAllTemplates();
+                }
+                showToast(isHabit ? "Habitude créée et planifiée !" : "Tâche ajoutée à votre liste !");
+            }
+        };
+
+        // ---------------------------------------------------------------------
+        // DRAG & DROP VERS LE CALENDRIER
+        // ---------------------------------------------------------------------
+        window.handleTemplateDragStart = function(e, tplId) {
+            e.dataTransfer.setData('text/plain', JSON.stringify({ source: 'template', id: tplId }));
+            e.currentTarget.classList.add('dragging-item');
+        };
+
+        window.handleEventDragStart = function(e, eventId) {
+            e.dataTransfer.setData('text/plain', JSON.stringify({ source: 'event', id: eventId }));
+            e.currentTarget.classList.add('dragging-item');
+        };
+
+        window.handleDragEnd = function(e) {
+            e.currentTarget.classList.remove('dragging-item');
+            document.querySelectorAll('.drop-zone-active').forEach(el => el.classList.remove('drop-zone-active'));
+        };
+
+        window.handleCalendarDragOver = function(e) {
+            e.preventDefault();
+            e.currentTarget.classList.add('drop-zone-active');
+        };
+
+        window.handleCalendarDragLeave = function(e) {
+            e.currentTarget.classList.remove('drop-zone-active');
+        };
+
+        window.handleCalendarDrop = async function(e, targetDateISO, targetTimeStr) {
+            e.preventDefault();
+            e.currentTarget.classList.remove('drop-zone-active');
+            const raw = e.dataTransfer.getData('text/plain');
+            if (!raw) return;
+
+            let payload;
+            try { payload = JSON.parse(raw); } catch (err) { return; }
+
+            if (payload.source === 'event' && payload.id) {
+                await moveScheduledEvent(payload.id, targetDateISO, targetTimeStr);
+                showToast(`Déplacé au ${targetDateISO} (${targetTimeStr})`);
+            } else if (payload.source === 'template' && payload.id) {
+                const tpl = state.templates.find(t => t.id === payload.id);
+                if (!tpl) return;
+                await createScheduledEvent({
+                    templateId: tpl.id,
+                    title: tpl.title,
+                    type: tpl.type,
+                    color: tpl.color || 'indigo',
+                    date: targetDateISO,
+                    time: targetTimeStr || tpl.time || '09:00',
+                    duration: tpl.duration || 60,
+                    description: tpl.description || '',
+                    attachments: tpl.attachments || [],
+                    completed: false
+                });
+                showToast(`« ${tpl.title} » planifié le ${targetDateISO}`);
+            }
+        };
+
+        window.deleteTemplateItem = async function(tplId) {
+            const tpl = state.templates.find(t => t.id === tplId);
+            const relatedEvents = state.events.filter(ev =>
+                ev.habitId === tplId ||
+                ev.templateId === tplId ||
+                (tpl && ev.title === tpl.title && ev.type === tpl.type)
+            );
+
+            for (const ev of relatedEvents) {
+                if (db && currentUser) {
+                    await deleteDoc(doc(getEventsCollectionRef(), ev.id));
+                } else {
+                    state.events = state.events.filter(item => item.id !== ev.id);
+                }
+            }
+
+            if (db && currentUser) {
+                await deleteDoc(doc(getTemplatesCollectionRef(), tplId));
+            } else {
+                state.templates = state.templates.filter(t => t.id !== tplId);
+                renderSidebarTemplates();
+                renderAllTemplates();
+                renderCalendar();
+            }
+            showToast("Supprimé ainsi que ses créneaux planifiés.");
+        };
+
+        // ---------------------------------------------------------------------
+        // DÉTAILS D'UN ÉVÉNEMENT & ACTIONS (TERMINER, MODIFIER, SUPPRIMER)
+        // ---------------------------------------------------------------------
+        window.openEventDetail = function(eventId) {
+            const ev = state.events.find(e => e.id === eventId);
+            if (!ev) return;
+            state.selectedEventId = eventId;
+            renderEventDetailContent(ev);
+            document.getElementById('event-detail-modal').classList.remove('hidden');
+            lucide.createIcons();
+        };
+
+        window.closeDetailModal = function() {
+            document.getElementById('event-detail-modal').classList.add('hidden');
+            state.selectedEventId = null;
+        };
+
+        function renderEventDetailContent(ev) {
+            const c = COLOR_MAP[ev.color] || COLOR_MAP.indigo;
+            document.getElementById('detail-color-bar').className = `h-2.5 w-full ${c.bar} shrink-0`;
+            document.getElementById('detail-type-badge').className = `px-2 py-0.5 rounded-md text-[11px] font-bold uppercase tracking-wide ${c.bg} ${c.text}`;
+            document.getElementById('detail-type-badge').textContent = ev.type === 'habit' ? 'Habitude' : 'Tâche';
+            document.getElementById('detail-datetime').innerHTML = `<i data-lucide="clock" class="w-3.5 h-3.5"></i> ${escapeHTML(ev.date || '')} à ${escapeHTML(ev.time || '09:00')} (${ev.duration || 60} min)`;
+            document.getElementById('detail-title').textContent = ev.title || 'Sans titre';
+
+            const descEl = document.getElementById('detail-description');
+            descEl.innerHTML = ev.description ? linkifyText(escapeHTML(ev.description)) : 'Aucune description.';
+
+            const attSection = document.getElementById('detail-attachments-section');
+            const attGrid = document.getElementById('detail-attachments-grid');
+            if (Array.isArray(ev.attachments) && ev.attachments.length > 0) {
+                attSection.classList.remove('hidden');
+                attGrid.innerHTML = ev.attachments.map(att => {
+                    const isImage = (att.type || '').startsWith('image/') || /^data:image\//.test(att.dataUrl || '');
+                    return `
+                        <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
+                            <div class="flex items-center gap-2.5 min-w-0">
+                                ${isImage && att.dataUrl ? `<img src="${att.dataUrl}" alt="${escapeHTML(att.name)}" class="w-10 h-10 rounded-lg object-cover border border-slate-200 shrink-0">` : `<i data-lucide="file-text" class="w-5 h-5 text-indigo-600 shrink-0"></i>`}
+                                <span class="text-xs font-semibold text-slate-700 truncate">${escapeHTML(att.name)}</span>
+                            </div>
+                            ${att.dataUrl ? `<a href="${att.dataUrl}" download="${escapeHTML(att.name)}" class="px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-xs font-semibold text-indigo-600 hover:bg-indigo-50 shrink-0">Ouvrir</a>` : ''}
+                        </div>
+                    `;
+                }).join('');
+            } else {
+                attSection.classList.add('hidden');
+                attGrid.innerHTML = '';
+            }
+
+            const moveInput = document.getElementById('detail-quick-move-date');
+            if (moveInput) moveInput.value = ev.date || formatDateISO(state.currentDate);
+
+            const completeBtn = document.getElementById('detail-complete-btn');
+            if (completeBtn) {
+                completeBtn.innerHTML = ev.completed
+                    ? '<i data-lucide="rotate-ccw" class="w-4 h-4"></i><span>Réouvrir</span>'
+                    : '<i data-lucide="check-circle-2" class="w-4 h-4"></i><span>Terminer</span>';
+            }
+            lucide.createIcons();
+        }
+
+        async function moveScheduledEvent(eventId, newDateISO, newTimeStr = null) {
+            const ev = state.events.find(e => e.id === eventId);
             if (!ev) return;
             const updates = { date: newDateISO };
             if (newTimeStr) updates.time = newTimeStr;
@@ -1347,417 +2059,264 @@
             }
         }
 
-        window.toggleEventComplete = async function(eventId) {
-            const ev = state.events.find(item => item.id === eventId);
-            if (!ev) return;
-            const nextState = !ev.completed;
-
-            if (db && currentUser) {
-                await updateDoc(doc(getEventsCollectionRef(), eventId), { completed: nextState });
-            } else {
-                ev.completed = nextState;
-                renderCalendar();
-                if (state.selectedEventId === eventId) renderEventDetailContent(ev);
-            }
-            showToast(nextState ? "Tâche terminée !" : "Tâche réouverte");
-        };
-
-        window.openEventDetail = function(eventId) {
-            const ev = state.events.find(item => item.id === eventId);
-            if (!ev) return;
-            state.selectedEventId = eventId;
-            renderEventDetailContent(ev);
-            document.getElementById('event-detail-modal').classList.remove('hidden');
-            lucide.createIcons();
-        };
-
-        function renderEventDetailContent(ev) {
-            const c = COLOR_MAP[ev.color] || COLOR_MAP.indigo;
-            document.getElementById('detail-color-bar').className = `h-2.5 w-full ${c.bar}`;
-            document.getElementById('detail-type-badge').className = `px-2 py-0.5 rounded-md text-[11px] font-bold uppercase tracking-wide ${c.bg} ${c.text}`;
-            document.getElementById('detail-type-badge').textContent = ev.type === 'habit' ? 'Habitude' : 'Tâche';
-            document.getElementById('detail-datetime').innerHTML = `<i data-lucide="clock" class="w-3.5 h-3.5"></i> ${ev.date} à ${ev.time || '09:00'} (${ev.duration || 60}m)`;
-            document.getElementById('detail-title').textContent = ev.title;
-            document.getElementById('detail-quick-move-date').value = ev.date;
-
-            const descEl = document.getElementById('detail-description');
-            descEl.innerHTML = ev.description
-                ? linkifyText(escapeHTML(ev.description))
-                : '<span class="italic text-slate-400">Aucune description pour cette tâche.</span>';
-
-            const attSection = document.getElementById('detail-attachments-section');
-            const attGrid = document.getElementById('detail-attachments-grid');
-            if (ev.attachments && ev.attachments.length > 0) {
-                attSection.classList.remove('hidden');
-                attGrid.innerHTML = ev.attachments.map(att => {
-                    if (att.type && att.type.startsWith('image/')) {
-                        return `
-                            <div class="rounded-xl border border-slate-200 overflow-hidden bg-slate-50">
-                                <img src="${att.dataUrl}" alt="${escapeHTML(att.name)}" class="max-h-56 w-full object-contain bg-slate-900/5">
-                                <div class="px-3 py-2 flex items-center justify-between text-xs bg-white border-t border-slate-100">
-                                    <span class="font-medium text-slate-700 truncate">${escapeHTML(att.name)}</span>
-                                    <a href="${att.dataUrl}" download="${escapeHTML(att.name)}" class="text-indigo-600 font-semibold hover:underline shrink-0 ml-2">Télécharger</a>
-                                </div>
-                            </div>
-                        `;
-                    }
-                    return `
-                        <div class="flex items-center justify-between p-3 rounded-xl border border-slate-200 bg-slate-50 text-xs">
-                            <div class="flex items-center space-x-2.5 truncate">
-                                <i data-lucide="file-spreadsheet" class="w-5 h-5 text-emerald-600 shrink-0"></i>
-                                <span class="font-semibold text-slate-800 truncate">${escapeHTML(att.name)}</span>
-                            </div>
-                            <a href="${att.dataUrl}" download="${escapeHTML(att.name)}" class="px-3 py-1.5 rounded-lg bg-indigo-600 text-white font-semibold hover:bg-indigo-700 shrink-0 ml-2">
-                                Ouvrir / Télécharger
-                            </a>
-                        </div>
-                    `;
-                }).join('');
-            } else {
-                attSection.classList.add('hidden');
-            }
-
-            const completeBtn = document.getElementById('detail-complete-btn');
-            completeBtn.innerHTML = ev.completed
-                ? `<i data-lucide="rotate-ccw" class="w-4 h-4"></i><span>Réouvrir</span>`
-                : `<i data-lucide="check-circle-2" class="w-4 h-4"></i><span>Terminer</span>`;
-            lucide.createIcons();
-        }
-
-        window.closeDetailModal = function() {
-            state.selectedEventId = null;
-            document.getElementById('event-detail-modal').classList.add('hidden');
-        };
-
         window.quickMoveEventDate = async function(newDateISO) {
             if (!state.selectedEventId || !newDateISO) return;
-            await moveScheduledEvent(state.selectedEventId, newDateISO, null);
-            showToast("Déplacé au " + newDateISO);
+            await moveScheduledEvent(state.selectedEventId, newDateISO);
+            showToast(`Déplacé au ${newDateISO}`);
+        };
+
+        window.toggleEventComplete = async function(eventId) {
+            const ev = state.events.find(e => e.id === eventId);
+            if (!ev) return;
+            const completed = !ev.completed;
+            if (db && currentUser) {
+                await updateDoc(doc(getEventsCollectionRef(), eventId), { completed });
+            } else {
+                ev.completed = completed;
+                renderCalendar();
+            }
+        };
+
+        window.toggleCompleteDetailEvent = async function() {
+            if (!state.selectedEventId) return;
+            await toggleEventComplete(state.selectedEventId);
+            const updated = state.events.find(e => e.id === state.selectedEventId);
+            if (updated) renderEventDetailContent(updated);
         };
 
         window.editCurrentDetailEvent = function() {
-            const ev = state.events.find(item => item.id === state.selectedEventId);
+            if (!state.selectedEventId) return;
+            const ev = state.events.find(e => e.id === state.selectedEventId);
             if (!ev) return;
             closeDetailModal();
             openTaskModal(ev, ev.date, ev.time, 'event');
         };
 
         window.deleteCurrentDetailEvent = async function() {
-            const id = state.selectedEventId;
-            if (!id) return;
+            if (!state.selectedEventId) return;
+            const idToDelete = state.selectedEventId;
             closeDetailModal();
             if (db && currentUser) {
-                await deleteDoc(doc(getEventsCollectionRef(), id));
+                await deleteDoc(doc(getEventsCollectionRef(), idToDelete));
             } else {
-                state.events = state.events.filter(ev => ev.id !== id);
+                state.events = state.events.filter(e => e.id !== idToDelete);
                 renderCalendar();
             }
-            showToast("Créneau supprimé du calendrier.");
+            showToast("Créneau supprimé.");
         };
 
-        window.toggleCompleteDetailEvent = async function() {
-            if (!state.selectedEventId) return;
-            await toggleEventComplete(state.selectedEventId);
-        };
-
+        // ---------------------------------------------------------------------
+        // VIDER UNE JOURNÉE AVEC CONFIRMATION
+        // ---------------------------------------------------------------------
         window.openClearDayModal = function(dateISO) {
-            const dayEvents = state.events.filter(ev => ev.date === dateISO);
-            if (dayEvents.length === 0) return;
+            const count = state.events.filter(ev => ev.date === dateISO).length;
+            if (count === 0) return;
             state.clearDayTargetISO = dateISO;
-            const dateObj = new Date(dateISO + 'T00:00:00');
-            const formattedDate = isNaN(dateObj.getTime())
-                ? dateISO
-                : dateObj.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
-            document.getElementById('clear-day-confirm-text').textContent =
-                `Voulez-vous vraiment supprimer les ${dayEvents.length} tâche(s) et habitude(s) planifiées le ${formattedDate} ?`;
+            const textEl = document.getElementById('clear-day-confirm-text');
+            if (textEl) {
+                textEl.textContent = `Voulez-vous vraiment supprimer les ${count} élément(s) planifié(s) pour le ${dateISO} ?`;
+            }
             document.getElementById('clear-day-confirm-modal').classList.remove('hidden');
             lucide.createIcons();
         };
 
         window.closeClearDayModal = function() {
-            state.clearDayTargetISO = null;
             document.getElementById('clear-day-confirm-modal').classList.add('hidden');
+            state.clearDayTargetISO = null;
         };
 
         window.confirmClearDay = async function() {
-            const targetISO = state.clearDayTargetISO;
+            const dateISO = state.clearDayTargetISO;
             closeClearDayModal();
-            if (!targetISO) return;
+            if (!dateISO) return;
 
-            const toDelete = state.events.filter(ev => ev.date === targetISO);
-            if (toDelete.length === 0) return;
-
-            if (db && currentUser) {
-                for (const ev of toDelete) {
+            const toDelete = state.events.filter(ev => ev.date === dateISO);
+            for (const ev of toDelete) {
+                if (db && currentUser) {
                     await deleteDoc(doc(getEventsCollectionRef(), ev.id));
+                } else {
+                    state.events = state.events.filter(item => item.id !== ev.id);
                 }
-            } else {
-                state.events = state.events.filter(ev => ev.date !== targetISO);
-                renderCalendar();
             }
-            showToast(`${toDelete.length} élément(s) supprimé(s) pour cette journée.`);
+            renderCalendar();
+            showToast(`Journée du ${dateISO} vidée (${toDelete.length}).`);
         };
 
-        window.openSchedulePrompt = function(templateId) {
-            const tpl = state.templates.find(t => t.id === templateId);
+        // ---------------------------------------------------------------------
+        // PLANIFICATION RAPIDE DEPUIS LA BIBLIOTHÈQUE
+        // ---------------------------------------------------------------------
+        window.openSchedulePrompt = function(tplId) {
+            const tpl = state.templates.find(t => t.id === tplId);
             if (!tpl) return;
-            state.schedulePromptTemplateId = templateId;
+            state.schedulePromptTemplateId = tplId;
             document.getElementById('schedule-prompt-title').textContent = tpl.title;
             document.getElementById('schedule-prompt-date').value = formatDateISO(state.currentDate);
             document.getElementById('schedule-prompt-time').value = tpl.time || '09:00';
             document.getElementById('schedule-prompt-modal').classList.remove('hidden');
+            lucide.createIcons();
         };
 
         window.closeSchedulePrompt = function() {
-            state.schedulePromptTemplateId = null;
             document.getElementById('schedule-prompt-modal').classList.add('hidden');
+            state.schedulePromptTemplateId = null;
         };
 
         window.confirmSchedulePrompt = async function() {
-            const tpl = state.templates.find(t => t.id === state.schedulePromptTemplateId);
-            const dateVal = document.getElementById('schedule-prompt-date').value;
-            const timeVal = document.getElementById('schedule-prompt-time').value || '09:00';
-            if (tpl && dateVal) {
-                await createScheduledEvent({
-                    templateId: tpl.id,
-                    title: tpl.title,
-                    type: tpl.type,
-                    color: tpl.color,
-                    date: dateVal,
-                    time: timeVal,
-                    duration: tpl.duration || 60,
-                    description: tpl.description || '',
-                    attachments: tpl.attachments || [],
-                    completed: false
-                });
-                showToast(`Planifié le ${dateVal} à ${timeVal}`);
-            }
+            const tplId = state.schedulePromptTemplateId;
+            const tpl = state.templates.find(t => t.id === tplId);
+            const dateISO = document.getElementById('schedule-prompt-date').value;
+            const timeStr = document.getElementById('schedule-prompt-time').value || '09:00';
             closeSchedulePrompt();
-            switchTab('planning');
-        };
+            if (!tpl || !dateISO) return;
 
-        // ---------------------------------------------------------------------
-        // 8. NOTIFICATIONS SYSTÈME & ALERTES SONORES À L'HEURE DE LA TÂCHE
-        // ---------------------------------------------------------------------
-        function updateNotificationBadge() {
-            const badge = document.getElementById('notif-badge');
-            if (!badge) return;
-            if (!('Notification' in window)) {
-                badge.textContent = "Non supporté";
-                badge.className = "px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-100 text-slate-600";
-            } else if (Notification.permission === 'granted') {
-                badge.textContent = "Activées";
-                badge.className = "px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-700";
-            } else if (Notification.permission === 'denied') {
-                badge.textContent = "Bloquées";
-                badge.className = "px-2.5 py-1 rounded-full text-xs font-semibold bg-rose-100 text-rose-700";
-            } else {
-                badge.textContent = "En attente";
-                badge.className = "px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-100 text-amber-700";
-            }
-        }
-
-        window.requestNotificationPermission = async function() {
-            if (!('Notification' in window)) {
-                showToast("Notifications système indisponibles sur ce navigateur.");
-                return;
-            }
-            const perm = await Notification.requestPermission();
-            updateNotificationBadge();
-            if (perm === 'granted') {
-                showToast("Notifications activées sur cet appareil !");
-            } else {
-                showToast("Permission refusée par le navigateur.");
-            }
-        };
-
-        function playAlertChime() {
-            try {
-                if (typeof Tone !== 'undefined') {
-                    Tone.start();
-                    const synth = new Tone.PolySynth(Tone.Synth).toDestination();
-                    const now = Tone.now();
-                    synth.triggerAttackRelease("C5", "8n", now);
-                    synth.triggerAttackRelease("E5", "8n", now + 0.14);
-                    synth.triggerAttackRelease("G5", "4n", now + 0.28);
-                }
-            } catch (e) {
-                console.warn("Audio bloqué avant interaction utilisateur:", e);
-            }
-        }
-
-        function triggerTaskAlarm(title, timeLabel) {
-            playAlertChime();
-            const banner = document.getElementById('alarm-banner');
-            document.getElementById('alarm-title').textContent = title;
-            document.getElementById('alarm-time').textContent = `Horaire prévu : ${timeLabel}`;
-            banner.classList.remove('hidden');
-            lucide.createIcons();
-
-            if ('Notification' in window && Notification.permission === 'granted') {
-                try {
-                    new Notification("PlanifySync - Rappel", {
-                        body: `${title} (${timeLabel})`,
-                        tag: `planifysync-${title}-${timeLabel}`
-                    });
-                } catch (err) {
-                    console.warn("Notification native ignorée:", err);
-                }
-            }
-        }
-
-        window.dismissAlarm = function() {
-            document.getElementById('alarm-banner').classList.add('hidden');
-        };
-
-        window.testNotification = function() {
-            triggerTaskAlarm("Test de notification PlanifySync", "Maintenant");
-        };
-
-        function checkScheduledAlarms() {
-            const now = new Date();
-            const todayISO = formatDateISO(now);
-            const currentHHMM = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-
-            state.events.forEach(ev => {
-                if (!ev.completed && ev.date === todayISO && ev.time === currentHHMM) {
-                    const key = `${ev.id}_${todayISO}_${currentHHMM}`;
-                    if (!state.notifiedEventKeys.has(key)) {
-                        state.notifiedEventKeys.add(key);
-                        triggerTaskAlarm(ev.title, currentHHMM);
-                    }
-                }
+            await createScheduledEvent({
+                templateId: tpl.id,
+                title: tpl.title,
+                type: tpl.type,
+                color: tpl.color || 'indigo',
+                date: dateISO,
+                time: timeStr,
+                duration: tpl.duration || 60,
+                description: tpl.description || '',
+                attachments: tpl.attachments || [],
+                completed: false
             });
-        }
-
-        // ---------------------------------------------------------------------
-        // 9. SYNCHRONISATION MULTI-APPAREILS (Espace partagé PC <-> Smartphone)
-        // ---------------------------------------------------------------------
-        window.applySyncSpace = async function() {
-            const rawCode = document.getElementById('sync-space-input').value.trim().replace(/[^A-Za-z0-9_-]/g, '');
-            syncSpaceCode = rawCode;
-            writeSavedSpaceCode(rawCode);
-            initSavedSpaceUI();
-
-            if (db && currentUser) {
-                try {
-                    const prefDocRef = doc(db, 'artifacts', appId, 'users', currentUser.uid, 'preferences', 'sync');
-                    await setDoc(prefDocRef, { spaceCode: rawCode, updatedAt: Date.now() }, { merge: true });
-                } catch (err) {
-                    console.warn("Erreur sauvegarde espace dans Firebase:", err);
-                }
-            }
-
-            setupRealtimeListeners();
-            showToast(rawCode ? `Espace mémorisé et synchronisé : ${rawCode}` : "Retour à l'espace personnel");
-        };
-
-        window.copyUserId = function() {
-            const text = document.getElementById('display-user-id').textContent;
-            const tempInput = document.createElement('input');
-            tempInput.value = text;
-            document.body.appendChild(tempInput);
-            tempInput.select();
-            document.execCommand('copy');
-            document.body.removeChild(tempInput);
-            showToast("Identifiant copié !");
+            showToast(`« ${tpl.title} » planifié le ${dateISO} à ${timeStr}`);
         };
 
         // ---------------------------------------------------------------------
-        // 10. LOGIQUE DU TABLEAU KANBAN (À FAIRE / EN COURS / FAIT)
+        // TABLEAU KANBAN
         // ---------------------------------------------------------------------
         function renderKanbanBoard() {
-            const statuses = ['todo', 'doing', 'done'];
+            const cols = { todo: [], doing: [], done: [] };
+            for (const card of state.kanbanCards) {
+                const st = cols[card.status] ? card.status : 'todo';
+                cols[st].push(card);
+            }
+
             const totalBadge = document.getElementById('kanban-total-badge');
-            if (totalBadge) totalBadge.textContent = state.kanbanCards.length;
+            if (totalBadge) totalBadge.textContent = String(state.kanbanCards.length);
 
-            statuses.forEach(status => {
-                const colEl = document.getElementById('kanban-col-' + status);
-                const countEl = document.getElementById('kanban-count-' + status);
-                if (!colEl) return;
+            ['todo', 'doing', 'done'].forEach(status => {
+                const listEl = document.getElementById(`kanban-col-${status}`);
+                const countEl = document.getElementById(`kanban-count-${status}`);
+                if (countEl) countEl.textContent = String(cols[status].length);
+                if (!listEl) return;
 
-                const cards = state.kanbanCards.filter(c => (c.status || 'todo') === status);
-                if (countEl) countEl.textContent = cards.length;
-
-                if (cards.length === 0) {
-                    colEl.innerHTML = `
-                        <div class="border-2 border-dashed border-slate-300/70 rounded-xl p-6 text-center text-xs text-slate-400">
-                            Glissez une carte ici ou cliquez sur +
-                        </div>
-                    `;
+                if (cols[status].length === 0) {
+                    listEl.innerHTML = `<div class="text-center py-6 text-xs text-slate-400 border border-dashed border-slate-300/70 rounded-xl">Aucune carte</div>`;
                 } else {
-                    colEl.innerHTML = cards.map(card => renderKanbanCardHTML(card)).join('');
+                    listEl.innerHTML = cols[status].map(card => {
+                        const c = COLOR_MAP[card.color] || COLOR_MAP.indigo;
+                        return `
+                            <div draggable="true"
+                                 ondragstart="handleKanbanDragStart(event, '${card.id}')"
+                                 ondragend="handleDragEnd(event)"
+                                 onclick="openKanbanModal('${card.id}')"
+                                 class="bg-white rounded-xl border border-slate-200 hover:border-indigo-300 p-3 shadow-2xs cursor-pointer transition select-none space-y-2">
+                                <div class="flex items-start justify-between gap-2">
+                                    <span class="w-2.5 h-2.5 rounded-full ${c.dot} mt-1 shrink-0"></span>
+                                    <h4 class="text-xs font-bold text-slate-800 flex-1 break-words">${escapeHTML(card.title)}</h4>
+                                </div>
+                                ${card.description ? `<p class="text-[11px] text-slate-500 line-clamp-2 pl-4">${linkifyText(escapeHTML(card.description))}</p>` : ''}
+                            </div>
+                        `;
+                    }).join('');
                 }
             });
-
             lucide.createIcons();
         }
 
-        function renderKanbanCardHTML(card) {
-            const c = COLOR_MAP[card.color] || COLOR_MAP.indigo;
-            const isDone = card.status === 'done';
+        window.handleQuickAddKanban = async function(e, status) {
+            e.preventDefault();
+            const input = document.getElementById(`quick-kanban-${status}`);
+            const title = (input?.value || '').trim();
+            if (!title) return;
+            input.value = '';
 
-            let moveButtons = '';
-            if (card.status === 'todo') {
-                moveButtons = `
-                    <button onclick="event.stopPropagation(); moveKanbanCardStatus('${card.id}', 'doing')" class="px-2 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-[11px] font-semibold flex items-center gap-1 transition" title="Passer en cours">
-                        <span>En cours</span> <i data-lucide="arrow-right" class="w-3 h-3"></i>
-                    </button>
-                `;
-            } else if (card.status === 'doing') {
-                moveButtons = `
-                    <button onclick="event.stopPropagation(); moveKanbanCardStatus('${card.id}', 'todo')" class="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 transition" title="Remettre dans À faire">
-                        <i data-lucide="arrow-left" class="w-3.5 h-3.5"></i>
-                    </button>
-                    <button onclick="event.stopPropagation(); moveKanbanCardStatus('${card.id}', 'done')" class="px-2 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-[11px] font-semibold flex items-center gap-1 transition" title="Marquer comme Fait">
-                        <span>Fait</span> <i data-lucide="check" class="w-3 h-3"></i>
-                    </button>
-                `;
-            } else if (card.status === 'done') {
-                moveButtons = `
-                    <button onclick="event.stopPropagation(); moveKanbanCardStatus('${card.id}', 'doing')" class="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 text-[11px] font-semibold flex items-center gap-1 transition" title="Remettre en cours">
-                        <i data-lucide="arrow-left" class="w-3.5 h-3.5"></i> <span>En cours</span>
-                    </button>
-                `;
+            const newCard = { title, status, color: 'indigo', description: '', createdAt: Date.now() };
+            if (db && currentUser) {
+                await addDoc(getKanbanCollectionRef(), newCard);
+            } else {
+                state.kanbanCards.unshift({ id: 'kb-' + Date.now(), ...newCard });
+                renderKanbanBoard();
             }
+        };
 
-            return `
-                <div draggable="true"
-                     ondragstart="handleKanbanDragStart(event, '${card.id}')"
-                     ondragend="handleDragEnd(event)"
-                     onclick="openKanbanModal('${card.id}')"
-                     class="group bg-white rounded-xl border border-slate-200 hover:border-indigo-300 shadow-2xs hover:shadow-md p-3.5 cursor-pointer transition select-none">
-                    <div class="flex items-start justify-between gap-2">
-                        <div class="flex items-center gap-2 min-w-0">
-                            <span class="w-2.5 h-2.5 rounded-full ${c.dot} shrink-0"></span>
-                            <h4 class="font-semibold text-sm text-slate-800 leading-snug break-words ${isDone ? 'line-through text-slate-400' : ''}">
-                                ${escapeHTML(card.title)}
-                            </h4>
-                        </div>
-                        <button onclick="event.stopPropagation(); deleteKanbanCard('${card.id}')" class="opacity-100 sm:opacity-0 group-hover:opacity-100 p-1 text-slate-400 hover:text-rose-600 rounded-lg transition shrink-0" title="Supprimer">
-                            <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
-                        </button>
-                    </div>
-                    ${card.description ? `
-                        <p class="text-xs text-slate-500 mt-1.5 line-clamp-2 leading-relaxed break-words">
-                            ${linkifyText(escapeHTML(card.description))}
-                        </p>
-                    ` : ''}
-                    <div class="mt-3 pt-2 border-t border-slate-100 flex items-center justify-between gap-1">
-                        <span class="text-[10px] font-medium text-slate-400 flex items-center gap-1">
-                            <i data-lucide="grip-horizontal" class="w-3 h-3"></i> Glisser ou déplacer
-                        </span>
-                        <div class="flex items-center gap-1">
-                            ${moveButtons}
-                        </div>
-                    </div>
-                </div>
-            `;
-        }
+        window.openKanbanModal = function(cardId = null, defaultStatus = 'todo') {
+            const modal = document.getElementById('kanban-card-modal');
+            const deleteBtn = document.getElementById('kanban-delete-btn');
+            if (cardId) {
+                const card = state.kanbanCards.find(c => c.id === cardId);
+                if (!card) return;
+                document.getElementById('kanban-modal-title').textContent = "Modifier la carte";
+                document.getElementById('kanban-edit-id').value = card.id;
+                document.getElementById('kanban-field-title').value = card.title || '';
+                document.getElementById('kanban-field-status').value = card.status || 'todo';
+                document.getElementById('kanban-field-color').value = card.color || 'indigo';
+                document.getElementById('kanban-field-description').value = card.description || '';
+                deleteBtn.classList.remove('hidden');
+            } else {
+                document.getElementById('kanban-modal-title').textContent = "Nouvelle carte Kanban";
+                document.getElementById('kanban-edit-id').value = '';
+                document.getElementById('kanban-field-title').value = '';
+                document.getElementById('kanban-field-status').value = defaultStatus;
+                document.getElementById('kanban-field-color').value = 'indigo';
+                document.getElementById('kanban-field-description').value = '';
+                deleteBtn.classList.add('hidden');
+            }
+            modal.classList.remove('hidden');
+            lucide.createIcons();
+        };
+
+        window.closeKanbanModal = function() {
+            document.getElementById('kanban-card-modal').classList.add('hidden');
+        };
+
+        window.handleSaveKanbanCard = async function(e) {
+            e.preventDefault();
+            const id = document.getElementById('kanban-edit-id').value;
+            const title = document.getElementById('kanban-field-title').value.trim();
+            if (!title) return;
+            const status = document.getElementById('kanban-field-status').value;
+            const color = document.getElementById('kanban-field-color').value;
+            const description = document.getElementById('kanban-field-description').value.trim();
+
+            if (id) {
+                const updates = { title, status, color, description };
+                if (db && currentUser) {
+                    await updateDoc(doc(getKanbanCollectionRef(), id), updates);
+                } else {
+                    const card = state.kanbanCards.find(c => c.id === id);
+                    if (card) Object.assign(card, updates);
+                    renderKanbanBoard();
+                }
+            } else {
+                const newCard = { title, status, color, description, createdAt: Date.now() };
+                if (db && currentUser) {
+                    await addDoc(getKanbanCollectionRef(), newCard);
+                } else {
+                    state.kanbanCards.unshift({ id: 'kb-' + Date.now(), ...newCard });
+                    renderKanbanBoard();
+                }
+            }
+            closeKanbanModal();
+        };
+
+        window.deleteKanbanCardFromModal = async function() {
+            const id = document.getElementById('kanban-edit-id').value;
+            if (!id) return;
+            closeKanbanModal();
+            if (db && currentUser) {
+                await deleteDoc(doc(getKanbanCollectionRef(), id));
+            } else {
+                state.kanbanCards = state.kanbanCards.filter(c => c.id !== id);
+                renderKanbanBoard();
+            }
+        };
 
         window.handleKanbanDragStart = function(e, cardId) {
             e.dataTransfer.setData('text/plain', JSON.stringify({ source: 'kanban', id: cardId }));
-            e.dataTransfer.effectAllowed = 'move';
             e.currentTarget.classList.add('dragging-item');
         };
 
@@ -1775,124 +2334,148 @@
             e.currentTarget.classList.remove('drop-zone-active');
             const raw = e.dataTransfer.getData('text/plain');
             if (!raw) return;
-            const payload = JSON.parse(raw);
-            if (payload.source === 'kanban' && payload.id) {
-                await moveKanbanCardStatus(payload.id, targetStatus);
-            }
-        };
-
-        window.handleQuickAddKanban = async function(e, status) {
-            e.preventDefault();
-            const input = document.getElementById('quick-kanban-' + status);
-            const title = input.value.trim();
-            if (!title) return;
-
-            input.value = '';
-            const newCard = {
-                title,
-                description: '',
-                status,
-                color: status === 'done' ? 'emerald' : (status === 'doing' ? 'indigo' : 'amber'),
-                createdAt: Date.now()
-            };
+            let payload;
+            try { payload = JSON.parse(raw); } catch (err) { return; }
+            if (payload.source !== 'kanban' || !payload.id) return;
 
             if (db && currentUser) {
-                await addDoc(getKanbanCollectionRef(), newCard);
+                await updateDoc(doc(getKanbanCollectionRef(), payload.id), { status: targetStatus });
             } else {
-                state.kanbanCards.unshift({ id: 'kb-' + Date.now(), ...newCard });
-                renderKanbanBoard();
-            }
-            showToast("Carte ajoutée au Kanban !");
-        };
-
-        window.moveKanbanCardStatus = async function(cardId, newStatus) {
-            const card = state.kanbanCards.find(c => c.id === cardId);
-            if (!card || card.status === newStatus) return;
-
-            if (db && currentUser) {
-                await updateDoc(doc(getKanbanCollectionRef(), cardId), { status: newStatus });
-            } else {
-                card.status = newStatus;
-                renderKanbanBoard();
-            }
-            const labels = { todo: 'À faire', doing: 'En cours', done: 'Fait' };
-            showToast(`Déplacé vers « ${labels[newStatus]} »`);
-        };
-
-        window.openKanbanModal = function(cardId = null, defaultStatus = 'todo') {
-            const modal = document.getElementById('kanban-card-modal');
-            const deleteBtn = document.getElementById('kanban-delete-btn');
-            const card = cardId ? state.kanbanCards.find(c => c.id === cardId) : null;
-
-            document.getElementById('kanban-edit-id').value = card ? card.id : '';
-            document.getElementById('kanban-modal-title').textContent = card ? "Modifier la carte Kanban" : "Nouvelle carte Kanban";
-            document.getElementById('kanban-field-title').value = card ? card.title : '';
-            document.getElementById('kanban-field-status').value = card ? card.status : defaultStatus;
-            document.getElementById('kanban-field-color').value = card ? (card.color || 'indigo') : 'indigo';
-            document.getElementById('kanban-field-description').value = card ? (card.description || '') : '';
-
-            if (card) {
-                deleteBtn.classList.remove('hidden');
-            } else {
-                deleteBtn.classList.add('hidden');
-            }
-
-            modal.classList.remove('hidden');
-            lucide.createIcons();
-        };
-
-        window.closeKanbanModal = function() {
-            document.getElementById('kanban-card-modal').classList.add('hidden');
-        };
-
-        window.handleSaveKanbanCard = async function(e) {
-            e.preventDefault();
-            const id = document.getElementById('kanban-edit-id').value;
-            const payload = {
-                title: document.getElementById('kanban-field-title').value.trim(),
-                status: document.getElementById('kanban-field-status').value,
-                color: document.getElementById('kanban-field-color').value,
-                description: document.getElementById('kanban-field-description').value.trim()
-            };
-
-            if (id) {
-                if (db && currentUser) {
-                    await updateDoc(doc(getKanbanCollectionRef(), id), payload);
-                } else {
-                    const idx = state.kanbanCards.findIndex(c => c.id === id);
-                    if (idx !== -1) state.kanbanCards[idx] = { ...state.kanbanCards[idx], ...payload };
+                const card = state.kanbanCards.find(c => c.id === payload.id);
+                if (card) {
+                    card.status = targetStatus;
                     renderKanbanBoard();
                 }
-                showToast("Carte mise à jour !");
+            }
+        };
+
+        // ---------------------------------------------------------------------
+        // NOTIFICATIONS, ALERTES SONORES & SYNCHRONISATION D'ESPACE
+        // ---------------------------------------------------------------------
+        function updateNotificationBadge() {
+            const badge = document.getElementById('notif-badge');
+            if (!badge) return;
+            if (!('Notification' in window)) {
+                badge.textContent = "Non supporté";
+                badge.className = "px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-100 text-slate-600";
+                return;
+            }
+            if (Notification.permission === 'granted') {
+                badge.textContent = "Activées";
+                badge.className = "px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-700";
+            } else if (Notification.permission === 'denied') {
+                badge.textContent = "Bloquées";
+                badge.className = "px-2.5 py-1 rounded-full text-xs font-semibold bg-rose-100 text-rose-700";
             } else {
-                const newCard = { ...payload, createdAt: Date.now() };
-                if (db && currentUser) {
-                    await addDoc(getKanbanCollectionRef(), newCard);
-                } else {
-                    state.kanbanCards.unshift({ id: 'kb-' + Date.now(), ...newCard });
-                    renderKanbanBoard();
+                badge.textContent = "En attente";
+                badge.className = "px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-100 text-amber-700";
+            }
+        }
+
+        window.requestNotificationPermission = async function() {
+            if (!('Notification' in window)) {
+                showToast("Notifications système non supportées sur ce navigateur.");
+                return;
+            }
+            const perm = await Notification.requestPermission();
+            updateNotificationBadge();
+            if (perm === 'granted') {
+                showToast("Notifications activées !");
+            } else {
+                showToast("Autorisation refusée ou en attente.");
+            }
+        };
+
+        async function playAlertSound() {
+            try {
+                if (typeof Tone !== 'undefined') {
+                    await Tone.start();
+                    const synth = new Tone.Synth().toDestination();
+                    const now = Tone.now();
+                    synth.triggerAttackRelease("C5", "0.14", now);
+                    synth.triggerAttackRelease("E5", "0.14", now + 0.16);
+                    synth.triggerAttackRelease("G5", "0.25", now + 0.32);
                 }
-                showToast("Carte créée !");
+            } catch (err) {
+                console.warn("Lecture sonore non disponible:", err);
             }
-            closeKanbanModal();
+        }
+
+        function triggerAlarmUI(title, timeLabel) {
+            const banner = document.getElementById('alarm-banner');
+            const titleEl = document.getElementById('alarm-title');
+            const timeEl = document.getElementById('alarm-time');
+            if (titleEl) titleEl.textContent = title;
+            if (timeEl) timeEl.textContent = timeLabel;
+            if (banner) banner.classList.remove('hidden');
+            playAlertSound();
+
+            if ('Notification' in window && Notification.permission === 'granted') {
+                try {
+                    new Notification("PlanifySync — Rappel", { body: `${title} (${timeLabel})` });
+                } catch (err) {}
+            }
+        }
+
+        window.dismissAlarm = function() {
+            const banner = document.getElementById('alarm-banner');
+            if (banner) banner.classList.add('hidden');
         };
 
-        window.deleteKanbanCard = async function(cardId) {
+        window.testNotification = function() {
+            triggerAlarmUI("Test de rappel PlanifySync", "À l'instant");
+        };
+
+        function checkScheduledAlarms() {
+            const now = new Date();
+            const todayISO = formatDateISO(now);
+            const hh = String(now.getHours()).padStart(2, '0');
+            const mm = String(now.getMinutes()).padStart(2, '0');
+            const currentHHMM = `${hh}:${mm}`;
+
+            for (const ev of state.events) {
+                if (ev.completed) continue;
+                if (ev.date === todayISO && ev.time === currentHHMM) {
+                    const key = `${ev.id}_${todayISO}_${currentHHMM}`;
+                    if (!state.notifiedEventKeys.has(key)) {
+                        state.notifiedEventKeys.add(key);
+                        triggerAlarmUI(ev.title, `${todayISO} à ${currentHHMM}`);
+                    }
+                }
+            }
+        }
+
+        window.copyUserId = function() {
+            const uid = currentUser ? currentUser.uid : document.getElementById('display-user-id')?.textContent;
+            if (!uid) return;
+            const temp = document.createElement('textarea');
+            temp.value = uid;
+            document.body.appendChild(temp);
+            temp.select();
+            try {
+                document.execCommand('copy');
+                showToast("Identifiant copié !");
+            } catch (err) {}
+            document.body.removeChild(temp);
+        };
+
+        window.applySyncSpace = async function() {
+            const input = document.getElementById('sync-space-input');
+            const rawCode = (input?.value || '').trim().replace(/[^A-Za-z0-9_-]/g, '');
+            syncSpaceCode = rawCode;
+            writeSavedSpaceCode(syncSpaceCode);
+            initSavedSpaceUI();
+
             if (db && currentUser) {
-                await deleteDoc(doc(getKanbanCollectionRef(), cardId));
-            } else {
-                state.kanbanCards = state.kanbanCards.filter(c => c.id !== cardId);
-                renderKanbanBoard();
+                try {
+                    const prefDocRef = doc(db, 'artifacts', appId, 'users', currentUser.uid, 'preferences', 'sync');
+                    await setDoc(prefDocRef, { spaceCode: syncSpaceCode, updatedAt: Date.now() }, { merge: true });
+                } catch (err) {
+                    console.warn("Erreur sauvegarde espace:", err);
+                }
+                setupRealtimeListeners();
             }
-            showToast("Carte supprimée.");
-        };
-
-        window.deleteKanbanCardFromModal = async function() {
-            const id = document.getElementById('kanban-edit-id').value;
-            if (id) {
-                closeKanbanModal();
-                await deleteKanbanCard(id);
-            }
+            showToast(syncSpaceCode ? `Espace « ${syncSpaceCode} » activé` : "Espace personnel activé");
         };
 
         // ---------------------------------------------------------------------
