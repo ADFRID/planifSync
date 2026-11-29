@@ -45,9 +45,13 @@
 
     <style>
         /* Personnalisation fine des barres de défilement et du drag & drop */
-        body {
+        html, body {
             font-family: 'Inter', sans-serif;
             overscroll-behavior-y: contain;
+            height: 100dvh;
+            width: 100%;
+            margin: 0;
+            padding: 0;
         }
         ::-webkit-scrollbar {
             width: 6px;
@@ -72,6 +76,23 @@
             opacity: 0.5;
             transform: scale(0.98);
         }
+        /* Barre mobile toujours visible sur téléphone/tablette étroite (< 768px) */
+        #mobile-bottom-nav {
+            position: fixed;
+            bottom: 0;
+            left: 0;
+            right: 0;
+            width: 100%;
+            display: grid;
+            grid-template-columns: repeat(4, minmax(0, 1fr));
+            z-index: 999;
+            padding-bottom: max(0.35rem, env(safe-area-inset-bottom));
+        }
+        @media (min-width: 768px) {
+            #mobile-bottom-nav {
+                display: none !important;
+            }
+        }
         /* Animation douce pour les bannières et modales */
         @keyframes slideDown {
             from { transform: translateY(-100%); opacity: 0; }
@@ -82,7 +103,7 @@
         }
     </style>
 </head>
-<body class="bg-slate-50 text-slate-800 h-screen flex flex-col overflow-hidden">
+<body class="bg-slate-50 text-slate-800 flex flex-col overflow-hidden">
 
     <!-- Bannière de Notification In-App (lorsqu'une tâche arrive à échéance) -->
     <div id="alarm-banner" class="hidden fixed top-0 left-0 right-0 z-50 bg-indigo-600 text-white shadow-xl px-4 py-3 flex items-center justify-between animate-slide-down">
@@ -151,7 +172,7 @@
     </header>
 
     <!-- CONTENU PRINCIPAL (4 VUES) -->
-    <main class="flex-1 overflow-hidden relative flex flex-col">
+    <main class="flex-1 overflow-hidden relative flex flex-col pb-16 md:pb-0">
 
         <!-- ===================================================================== -->
         <!-- ONGLET 1 : PLANNING (Split View Desktop / Calendrier Seul Smartphone) -->
@@ -225,7 +246,7 @@
         <!-- ===================================================================== -->
         <!-- ONGLET 2 : TÂCHES & HABITUDES (Liste complète + Bouton Créer)         -->
         <!-- ===================================================================== -->
-        <section id="view-tasks" class="hidden flex-1 overflow-y-auto p-4 sm:p-6 max-w-5xl w-full mx-auto pb-24">
+        <section id="view-tasks" class="hidden flex-1 overflow-y-auto p-4 sm:p-6 max-w-5xl w-full mx-auto pb-28">
             <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
                 <div>
                     <h2 class="text-xl sm:text-2xl font-bold text-slate-900">Mes Tâches & Habitudes</h2>
@@ -302,7 +323,7 @@
                                 </button>
                             </div>
                         </form>
-                        <div id="kanban-col-todo" class="flex-1 overflow-y-auto p-2.5 space-y-2.5 pb-20 md:pb-4"></div>
+                        <div id="kanban-col-todo" class="flex-1 overflow-y-auto p-2.5 space-y-2.5 pb-24 md:pb-4"></div>
                     </div>
 
                     <!-- COLONNE 2 : EN COURS -->
@@ -328,7 +349,7 @@
                                 </button>
                             </div>
                         </form>
-                        <div id="kanban-col-doing" class="flex-1 overflow-y-auto p-2.5 space-y-2.5 pb-20 md:pb-4"></div>
+                        <div id="kanban-col-doing" class="flex-1 overflow-y-auto p-2.5 space-y-2.5 pb-24 md:pb-4"></div>
                     </div>
 
                     <!-- COLONNE 3 : FAIT -->
@@ -354,7 +375,7 @@
                                 </button>
                             </div>
                         </form>
-                        <div id="kanban-col-done" class="flex-1 overflow-y-auto p-2.5 space-y-2.5 pb-20 md:pb-4"></div>
+                        <div id="kanban-col-done" class="flex-1 overflow-y-auto p-2.5 space-y-2.5 pb-24 md:pb-4"></div>
                     </div>
 
                 </div>
@@ -364,7 +385,7 @@
         <!-- ===================================================================== -->
         <!-- ONGLET 4 : PARAMÈTRES, SYNCHRO MULTI-APPAREILS & NOTIFICATIONS        -->
         <!-- ===================================================================== -->
-        <section id="view-settings" class="hidden flex-1 overflow-y-auto p-4 sm:p-6 max-w-3xl w-full mx-auto space-y-6 pb-24">
+        <section id="view-settings" class="hidden flex-1 overflow-y-auto p-4 sm:p-6 max-w-3xl w-full mx-auto space-y-6 pb-28">
             <div>
                 <h2 class="text-xl sm:text-2xl font-bold text-slate-900">Synchronisation & Notifications</h2>
                 <p class="text-sm text-slate-500 mt-1">Configurez vos alertes sur smartphone et synchronisez Windows & Android en temps réel.</p>
@@ -430,9 +451,9 @@
                 <!-- Code de liaison rapide entre appareils (Sync Room Code) -->
                 <div class="border-t border-slate-100 pt-4 space-y-3">
                     <h4 class="font-semibold text-sm text-slate-800">Espace partagé (Lier PC Windows & Smartphone Android)</h4>
-                    <p class="text-xs text-slate-500">Utilisez un code d'espace commun (ex: <strong>MON-PLANNING-2026</strong>) sur vos deux appareils pour synchroniser instantanément toutes vos données sans configuration complexe.</p>
+                    <p class="text-xs text-slate-500">Utilisez un code d'espace secret commun (ex: <strong>PS_9xK4mP2vL8nQ7wR3zT6yB1_2026</strong>) sur vos deux appareils. Il reste mémorisé automatiquement sans mot de passe à chaque ouverture.</p>
                     <div class="flex flex-col sm:flex-row gap-2">
-                        <input type="text" id="sync-space-input" placeholder="Ex: FAMILLE-ALEX" class="flex-1 px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold uppercase focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                        <input type="text" id="sync-space-input" placeholder="Ex: PS_9xK4mP2vL8nQ7wR3zT6yB1_2026" class="flex-1 px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500">
                         <button onclick="applySyncSpace()" class="bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold px-5 py-2.5 rounded-xl transition">
                             Synchroniser cet espace
                         </button>
@@ -472,7 +493,7 @@
     </main>
 
     <!-- Barre de Navigation Mobile (Bas d'écran - Toujours visible sur Smartphone < 768px) -->
-    <nav id="mobile-bottom-nav" class="md:hidden bg-white border-t border-slate-200 shadow-[0_-4px_16px_rgba(15,23,42,0.06)] grid grid-cols-4 py-1.5 px-1 shrink-0 z-40">
+    <nav id="mobile-bottom-nav" class="bg-white border-t border-slate-200 shadow-[0_-4px_16px_rgba(15,23,42,0.08)] py-1.5 px-1">
         <button type="button" onclick="switchTab('planning')" id="nav-mob-planning" class="nav-tab-mob flex flex-col items-center justify-center py-1.5 px-1 rounded-xl bg-indigo-50 text-indigo-600 font-bold transition">
             <i data-lucide="calendar-days" class="w-5 h-5 mb-0.5"></i>
             <span class="text-[10px] leading-tight">Planning</span>
@@ -563,7 +584,7 @@
             <!-- Formulaire -->
             <form id="task-form" onsubmit="handleSaveTask(event)" class="p-5 overflow-y-auto space-y-4">
                 <input type="hidden" id="edit-item-id">
-                <input type="hidden" id="edit-item-mode" value="template"> <!-- 'template' ou 'event' -->
+                <input type="hidden" id="edit-item-mode" value="template">
 
                 <!-- Titre -->
                 <div>
@@ -596,7 +617,7 @@
                     </div>
                 </div>
 
-                <!-- Section Spécifique HABITUDE : Horaire + Sélection multi-jours (planification automatique) -->
+                <!-- Section Spécifique HABITUDE : Horaire + Sélection multi-jours -->
                 <div id="habit-schedule-section" class="hidden bg-emerald-50/70 border border-emerald-200/80 rounded-2xl p-4 space-y-3">
                     <div class="flex items-center justify-between">
                         <span class="text-xs font-bold uppercase tracking-wider text-emerald-800 flex items-center gap-1.5">
@@ -609,7 +630,6 @@
                         </div>
                     </div>
 
-                    <!-- Sélection des jours de la semaine -->
                     <div>
                         <label class="block text-xs font-semibold text-slate-700 mb-1.5">Jours de répétition *</label>
                         <div class="grid grid-cols-7 gap-1.5" id="habit-days-group">
@@ -646,7 +666,7 @@
                     </p>
                 </div>
 
-                <!-- Section Spécifique TÂCHE : Création dans la liste (placement manuel ensuite) -->
+                <!-- Section Spécifique TÂCHE -->
                 <div id="task-schedule-section" class="bg-slate-50 border border-slate-200/80 rounded-2xl p-4 space-y-3">
                     <div class="flex items-center justify-between">
                         <span class="text-xs font-bold uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
@@ -694,7 +714,7 @@
                     <textarea id="field-description" rows="3" placeholder="Ajoutez vos notes, objectifs ou collez un lien (ex: https://docs.google.com/...)" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"></textarea>
                 </div>
 
-                <!-- Pièces Jointes (Images, Excel, PDF...) -->
+                <!-- Pièces Jointes -->
                 <div>
                     <label class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">
                         Pièces jointes (Photos, Excel .xlsx/.csv, PDF...)
@@ -707,7 +727,6 @@
                         </button>
                         <p class="text-[11px] text-slate-400 mt-1">Images compressées automatiquement • Fichiers jusqu'à 700 Ko</p>
                     </div>
-                    <!-- Liste des pièces jointes attachées -->
                     <div id="form-attachments-list" class="mt-2 space-y-1.5"></div>
                 </div>
 
@@ -725,15 +744,13 @@
     </div>
 
     <!-- ========================================================================= -->
-    <!-- MODALE 2 : DÉTAILS D'UNE TÂCHE PLANIFIÉE (Description, Liens, PJ, Actions) -->
+    <!-- MODALE 2 : DÉTAILS D'UNE TÂCHE PLANIFIÉE                                  -->
     <!-- ========================================================================= -->
     <div id="event-detail-modal" class="hidden fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
         <div class="bg-white w-full sm:max-w-lg rounded-t-3xl sm:rounded-2xl shadow-2xl border border-slate-200 max-h-[90vh] flex flex-col overflow-hidden">
             
-            <!-- Bandeau couleur -->
             <div id="detail-color-bar" class="h-2.5 w-full bg-indigo-500"></div>
 
-            <!-- En-tête détails -->
             <div class="px-5 pt-4 pb-3 border-b border-slate-100 flex items-start justify-between gap-3">
                 <div>
                     <div class="flex items-center space-x-2 mb-1">
@@ -749,7 +766,6 @@
                 </button>
             </div>
 
-            <!-- Corps détails (Description avec liens cliquables & Pièces jointes) -->
             <div class="p-5 overflow-y-auto space-y-5 flex-1">
                 <div>
                     <h4 class="text-xs font-bold uppercase tracking-wider text-slate-400 mb-1.5">Description & Notes</h4>
@@ -758,22 +774,17 @@
                     </div>
                 </div>
 
-                <!-- Section Pièces Jointes -->
                 <div id="detail-attachments-section" class="hidden">
                     <h4 class="text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">Pièces jointes</h4>
-                    <div id="detail-attachments-grid" class="space-y-2">
-                        <!-- Aperçu images et boutons de téléchargement Excel/Documents -->
-                    </div>
+                    <div id="detail-attachments-grid" class="space-y-2"></div>
                 </div>
 
-                <!-- Déplacement rapide de jour (utile sur mobile en plus du drag & drop) -->
                 <div class="bg-slate-50 p-3 rounded-xl border border-slate-200/70 flex items-center justify-between gap-2">
                     <span class="text-xs font-semibold text-slate-600">Déplacer au :</span>
                     <input type="date" id="detail-quick-move-date" onchange="quickMoveEventDate(this.value)" class="px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-700">
                 </div>
             </div>
 
-            <!-- Actions bas de modale -->
             <div class="px-5 py-3.5 bg-slate-50 border-t border-slate-200/80 flex flex-wrap items-center justify-between gap-2 shrink-0">
                 <div class="flex items-center space-x-1">
                     <button onclick="deleteCurrentDetailEvent()" class="px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold text-rose-600 hover:bg-rose-50 flex items-center space-x-1 transition">
@@ -797,7 +808,7 @@
     </div>
 
     <!-- ========================================================================= -->
-    <!-- MODALE 3 : PLANIFICATION RAPIDE DEPUIS L'ONGLET TÂCHES (MOBILE / DESKTOP) -->
+    <!-- MODALE 3 : PLANIFICATION RAPIDE DEPUIS L'ONGLET TÂCHES                  -->
     <!-- ========================================================================= -->
     <div id="schedule-prompt-modal" class="hidden fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
         <div class="bg-white w-full max-w-sm rounded-2xl shadow-xl border border-slate-200 p-5 space-y-4">
@@ -857,12 +868,11 @@
 
         let app, auth, db;
         let currentUser = null;
-        let syncSpaceCode = ""; // Permet de lier PC et Smartphone via un espace commun ou UID personnel
+        let syncSpaceCode = localStorage.getItem('planifysync_space_code') || "";
         let unsubscribeTemplates = null;
         let unsubscribeEvents = null;
         let unsubscribeKanban = null;
 
-        // État global de l'application
         const state = {
             activeTab: 'planning',
             calendarMode: window.innerWidth < 768 ? 'day' : 'week',
@@ -891,7 +901,19 @@
             purple: { bg: 'bg-purple-50', border: 'border-purple-200', text: 'text-purple-700', dot: 'bg-purple-500', bar: 'bg-purple-600' }
         };
 
+        function initSavedSpaceUI() {
+            const input = document.getElementById('sync-space-input');
+            const label = document.getElementById('active-space-label');
+            if (syncSpaceCode) {
+                if (input) input.value = syncSpaceCode;
+                if (label) label.textContent = syncSpaceCode;
+            } else if (label) {
+                label.textContent = "Personnel (Par défaut)";
+            }
+        }
+
         async function initApp() {
+            initSavedSpaceUI();
             lucide.createIcons();
             updateNotificationBadge();
             renderCalendar();
@@ -973,6 +995,8 @@
             if (unsubscribeEvents) unsubscribeEvents();
             if (unsubscribeKanban) unsubscribeKanban();
 
+            const seedKey = 'seeded_' + (syncSpaceCode || currentUser.uid);
+
             unsubscribeTemplates = onSnapshot(getTemplatesCollectionRef(), (snapshot) => {
                 const items = [];
                 snapshot.forEach((docSnap) => {
@@ -981,8 +1005,8 @@
                 items.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
                 state.templates = items;
 
-                if (state.templates.length === 0 && !sessionStorage.getItem('seeded_' + currentUser.uid)) {
-                    sessionStorage.setItem('seeded_' + currentUser.uid, '1');
+                if (state.templates.length === 0 && !localStorage.getItem(seedKey)) {
+                    localStorage.setItem(seedKey, '1');
                     seedInitialDemoData();
                 } else {
                     ensureHabitsScheduled();
@@ -1439,7 +1463,7 @@
         }
 
         // ---------------------------------------------------------------------
-        // 4. LOGIQUE DRAG & DROP (Liste -> Calendrier ET Jour -> Jour)
+        // 4. LOGIQUE DRAG & DROP
         // ---------------------------------------------------------------------
         window.handleDragStartTemplate = function(e, templateId) {
             e.dataTransfer.setData('text/plain', JSON.stringify({ source: 'template', id: templateId }));
@@ -1533,7 +1557,7 @@
         };
 
         // ---------------------------------------------------------------------
-        // 5. RENDU DES LISTES DE TÂCHES & HABITUDES (Sidebar Desktop + Onglet 2)
+        // 5. RENDU DES LISTES DE TÂCHES & HABITUDES
         // ---------------------------------------------------------------------
         window.setSidebarFilter = function(filter) {
             state.sidebarFilter = filter;
@@ -2304,11 +2328,16 @@
         // 9. SYNCHRONISATION MULTI-APPAREILS (Espace partagé PC <-> Smartphone)
         // ---------------------------------------------------------------------
         window.applySyncSpace = function() {
-            const rawCode = document.getElementById('sync-space-input').value.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+            const rawCode = document.getElementById('sync-space-input').value.trim().replace(/[^A-Za-z0-9_-]/g, '');
             syncSpaceCode = rawCode;
+            if (rawCode) {
+                localStorage.setItem('planifysync_space_code', rawCode);
+            } else {
+                localStorage.removeItem('planifysync_space_code');
+            }
             document.getElementById('active-space-label').textContent = rawCode || "Personnel (Par défaut)";
             setupRealtimeListeners();
-            showToast(rawCode ? `Synchronisé sur l'espace : ${rawCode}` : "Retour à l'espace personnel");
+            showToast(rawCode ? `Espace mémorisé et synchronisé : ${rawCode}` : "Retour à l'espace personnel");
         };
 
         window.copyUserId = function() {
