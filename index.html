@@ -455,7 +455,7 @@
                 <!-- Code de liaison rapide entre appareils (Sync Room Code) -->
                 <div class="border-t border-slate-100 pt-4 space-y-3">
                     <h4 class="font-semibold text-sm text-slate-800">Espace partagé (Lier PC Windows & Smartphone Android)</h4>
-                    <p class="text-xs text-slate-500">Utilisez un code d'espace secret commun (ex: <strong>PS_9xK4mP2vL8nQ7wR3zT6yB1_2026</strong>) sur vos deux appareils. Il reste mémorisé automatiquement sans mot de passe à chaque ouverture.</p>
+                    <p class="text-xs text-slate-500">Utilisez un code d'espace secret commun (ex: <strong>PS_9xK4mP2vL8nQ7wR3zT6yB1_2026</strong>) sur vos deux appareils. Il reste mémorisé localement et en base de données Firebase.</p>
                     <div class="flex flex-col sm:flex-row gap-2">
                         <input type="text" id="sync-space-input" placeholder="Ex: PS_9xK4mP2vL8nQ7wR3zT6yB1_2026" class="flex-1 px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500">
                         <button onclick="applySyncSpace()" class="bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold px-5 py-2.5 rounded-xl transition">
@@ -847,7 +847,7 @@
     <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
         import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
-        import { getFirestore, collection, doc, addDoc, setDoc, updateDoc, deleteDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        import { getFirestore, collection, doc, getDoc, addDoc, setDoc, updateDoc, deleteDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 
         // ---------------------------------------------------------------------
         // 1. INITIALISATION FIREBASE & AUTHENTIFICATION
@@ -870,9 +870,37 @@
             console.warn("Utilisation de la configuration Firebase intégrée.");
         }
 
+        function readSavedSpaceCode() {
+            try {
+                const urlParam = new URLSearchParams(window.location.search).get('space');
+                if (urlParam) {
+                    const cleanParam = urlParam.trim().replace(/[^A-Za-z0-9_-]/g, '');
+                    if (cleanParam) {
+                        localStorage.setItem('planifysync_space_code', cleanParam);
+                        return cleanParam;
+                    }
+                }
+                return localStorage.getItem('planifysync_space_code') || "";
+            } catch (err) {
+                return "";
+            }
+        }
+
+        function writeSavedSpaceCode(code) {
+            try {
+                if (code) {
+                    localStorage.setItem('planifysync_space_code', code);
+                } else {
+                    localStorage.removeItem('planifysync_space_code');
+                }
+            } catch (err) {
+                console.warn("Stockage local indisponible:", err);
+            }
+        }
+
         let app, auth, db;
         let currentUser = null;
-        let syncSpaceCode = localStorage.getItem('planifysync_space_code') || "";
+        let syncSpaceCode = readSavedSpaceCode();
         let unsubscribeTemplates = null;
         let unsubscribeEvents = null;
         let unsubscribeKanban = null;
@@ -911,8 +939,28 @@
             if (syncSpaceCode) {
                 if (input) input.value = syncSpaceCode;
                 if (label) label.textContent = syncSpaceCode;
-            } else if (label) {
-                label.textContent = "Personnel (Par défaut)";
+            } else {
+                if (input) input.value = "";
+                if (label) label.textContent = "Personnel (Par défaut)";
+            }
+        }
+
+        async function loadUserSavedSpaceFromCloud(user) {
+            if (!db || !user) return;
+            try {
+                const prefDocRef = doc(db, 'artifacts', appId, 'users', user.uid, 'preferences', 'sync');
+                if (syncSpaceCode) {
+                    await setDoc(prefDocRef, { spaceCode: syncSpaceCode, updatedAt: Date.now() }, { merge: true });
+                } else {
+                    const snap = await getDoc(prefDocRef);
+                    if (snap.exists() && snap.data().spaceCode) {
+                        syncSpaceCode = snap.data().spaceCode;
+                        writeSavedSpaceCode(syncSpaceCode);
+                        initSavedSpaceUI();
+                    }
+                }
+            } catch (err) {
+                console.warn("Préférences cloud non lues:", err);
             }
         }
 
@@ -937,10 +985,12 @@
                         await signInAnonymously(auth);
                     }
 
-                    onAuthStateChanged(auth, (user) => {
+                    onAuthStateChanged(auth, async (user) => {
                         if (user) {
                             currentUser = user;
                             document.getElementById('display-user-id').textContent = user.uid;
+                            await loadUserSavedSpaceFromCloud(user);
+                            initSavedSpaceUI();
                             updateSyncStatus(true, "Synchronisé (Cloud)");
                             setupRealtimeListeners();
                         }
@@ -1009,8 +1059,11 @@
                 items.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
                 state.templates = items;
 
-                if (state.templates.length === 0 && !localStorage.getItem(seedKey)) {
-                    localStorage.setItem(seedKey, '1');
+                let alreadySeeded = false;
+                try { alreadySeeded = Boolean(localStorage.getItem(seedKey)); } catch (e) {}
+
+                if (state.templates.length === 0 && !alreadySeeded) {
+                    try { localStorage.setItem(seedKey, '1'); } catch (e) {}
                     seedInitialDemoData();
                 } else {
                     ensureHabitsScheduled();
@@ -2332,15 +2385,21 @@
         // ---------------------------------------------------------------------
         // 9. SYNCHRONISATION MULTI-APPAREILS (Espace partagé PC <-> Smartphone)
         // ---------------------------------------------------------------------
-        window.applySyncSpace = function() {
+        window.applySyncSpace = async function() {
             const rawCode = document.getElementById('sync-space-input').value.trim().replace(/[^A-Za-z0-9_-]/g, '');
             syncSpaceCode = rawCode;
-            if (rawCode) {
-                localStorage.setItem('planifysync_space_code', rawCode);
-            } else {
-                localStorage.removeItem('planifysync_space_code');
+            writeSavedSpaceCode(rawCode);
+            initSavedSpaceUI();
+
+            if (db && currentUser) {
+                try {
+                    const prefDocRef = doc(db, 'artifacts', appId, 'users', currentUser.uid, 'preferences', 'sync');
+                    await setDoc(prefDocRef, { spaceCode: rawCode, updatedAt: Date.now() }, { merge: true });
+                } catch (err) {
+                    console.warn("Erreur sauvegarde espace dans Firebase:", err);
+                }
             }
-            document.getElementById('active-space-label').textContent = rawCode || "Personnel (Par défaut)";
+
             setupRealtimeListeners();
             showToast(rawCode ? `Espace mémorisé et synchronisé : ${rawCode}` : "Retour à l'espace personnel");
         };
