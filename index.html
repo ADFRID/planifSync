@@ -72,6 +72,31 @@
             outline: 2px dashed #4f46e5;
             outline-offset: -2px;
         }
+        body.is-dragging .cal-chip {
+            pointer-events: none;
+        }
+        .now-line {
+            position: absolute;
+            left: 0;
+            right: 0;
+            height: 2px;
+            margin-top: -1px;
+            background: #e11d48;
+            z-index: 4;
+            pointer-events: none;
+        }
+        .now-line span {
+            position: absolute;
+            right: 2px;
+            top: -8px;
+            padding: 0 4px;
+            border-radius: 6px;
+            background: #e11d48;
+            color: #fff;
+            font-size: 10px;
+            font-weight: 700;
+            line-height: 16px;
+        }
         .dragging-item {
             opacity: 0.5;
             transform: scale(0.98);
@@ -1039,6 +1064,7 @@
             }
 
             setInterval(checkScheduledAlarms, 10000);
+            setInterval(updateNowLine, 20000);
         }
 
         function updateSyncStatus(isOnline, label) {
@@ -1123,6 +1149,8 @@
                     ensureHabitsScheduled();
                 }
                 renderCalendar();
+                // À l'ouverture seulement.
+                if (state.eventsLoaded && !state.scrolledToNow) state.scrolledToNow = scrollToNow();
                 if (state.selectedEventId) {
                     const updated = state.events.find(e => e.id === state.selectedEventId);
                     if (updated) renderEventDetailContent(updated);
@@ -1442,6 +1470,7 @@
             state.currentDate = new Date();
             renderCalendar();
             ensureHabitsScheduled();
+            scrollToNow();
         };
 
         function renderCalendar() {
@@ -1478,6 +1507,7 @@
                     : `${firstDay.getDate()} ${firstDay.toLocaleDateString('fr-FR', { month: 'short' })} – ${lastDay.getDate()} ${lastDay.toLocaleDateString('fr-FR', { month: 'short', year: 'numeric' })}`;
                 container.innerHTML = renderWeekViewHTML(weekDays);
             }
+            updateNowLine();
 
             lucide.createIcons();
         }
@@ -1499,34 +1529,94 @@
             return days;
         }
 
-        // Créneaux d'une demi-heure, de 06:00 à 23:30 (plus tôt si un élément le demande).
+        // Créneaux d'un quart d'heure, de 06:00 à 23:45 (plus tôt si un élément le demande).
+        const SLOT_MINUTES = 15;
+        const SLOT_HEIGHT = 24; // pixels pour un créneau
         function slotOf(time) {
             const [h, m] = (time || '09:00').split(':').map(Number);
-            return h * 60 + (m >= 30 ? 30 : 0);
+            return h * 60 + m - (m % SLOT_MINUTES);
         }
         function slotLabel(min) {
             return `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
         }
-        function halfHourSlots(events) {
-            const first = Math.min(6 * 60, ...events.map(ev => slotOf(ev.time)));
+        function daySlots(events) {
+            const now = new Date();
+            const first = Math.min(6 * 60, slotOf(`${now.getHours()}:${now.getMinutes()}`), ...events.map(ev => slotOf(ev.time)));
             const slots = [];
-            for (let min = first; min < 24 * 60; min += 30) slots.push(min);
+            for (let min = first; min < 24 * 60; min += SLOT_MINUTES) slots.push(min);
             return slots;
+        }
+        function minutesOf(time) {
+            const [h, m] = (time || '09:00').split(':').map(Number);
+            return h * 60 + m;
+        }
+        // Place côte à côte les éléments qui se chevauchent.
+        function layoutDay(events) {
+            const layout = new Map();
+            let group = [], lanes = [], groupEnd = -1;
+            const flush = () => {
+                group.forEach(item => layout.set(item.id, { lane: item.lane, lanes: lanes.length }));
+                group = []; lanes = [];
+            };
+            [...events].sort((a, b) => minutesOf(a.time) - minutesOf(b.time)).forEach(ev => {
+                const start = minutesOf(ev.time);
+                const end = start + Math.max(Number(ev.duration) || 60, 15);
+                if (start >= groupEnd) flush();
+                let lane = lanes.findIndex(laneEnd => laneEnd <= start);
+                if (lane < 0) lane = lanes.length;
+                lanes[lane] = end;
+                group.push({ id: ev.id, lane });
+                groupEnd = Math.max(groupEnd, end);
+            });
+            flush();
+            return layout;
         }
         function renderSlotHTML(dateISO, min, events, compact) {
             const time = slotLabel(min);
+            const layout = layoutDay(events);
+            const chips = events.filter(ev => slotOf(ev.time) === min).map(ev => {
+                const start = minutesOf(ev.time);
+                // La hauteur suit la durée (sans dépasser minuit).
+                const length = Math.min(Math.max(Number(ev.duration) || 60, 15), 24 * 60 - start);
+                const { lane, lanes } = layout.get(ev.id);
+                const style = `position:absolute;z-index:2;top:${(start - min) / SLOT_MINUTES * SLOT_HEIGHT + 1}px;height:${length / SLOT_MINUTES * SLOT_HEIGHT - 2}px;`
+                    + `left:calc(${lane / lanes * 100}% + 2px);width:calc(${100 / lanes}% - 4px)`;
+                return renderEventChipHTML(ev, compact, style, length);
+            }).join('');
             return `
-                <div class="p-1 space-y-1 border-l border-slate-100 border-b ${min % 60 ? 'border-b-slate-200' : 'border-b-slate-100'} min-w-0 transition"
-                     style="min-height:40px" data-date="${dateISO}" data-time="${time}"
+                <div class="border-l border-slate-100 border-b ${(min + SLOT_MINUTES) % 60 ? 'border-b-slate-100' : 'border-b-slate-300'} min-w-0"
+                     style="position:relative;height:${SLOT_HEIGHT}px" data-date="${dateISO}" data-time="${time}"
                      ondragover="handleCalendarDragOver(event)"
                      ondragleave="handleCalendarDragLeave(event)"
-                     ondrop="handleCalendarDrop(event, '${dateISO}', '${time}')">
-                    ${events.filter(ev => slotOf(ev.time) === min).map(ev => renderEventChipHTML(ev, compact)).join('')}
-                </div>`;
+                     ondrop="handleCalendarDrop(event, '${dateISO}', '${time}')">${chips}</div>`;
         }
+
+        function scrollToNow() {
+            const line = document.querySelector('#calendar-container .now-line');
+            if (!line || !line.offsetParent) return false;
+            line.scrollIntoView({ block: 'center', inline: 'nearest' });
+            return true;
+        }
+
+        // Barre rouge à l'heure actuelle, sur la colonne du jour.
+        function updateNowLine() {
+            document.querySelectorAll('.now-line').forEach(line => line.remove());
+            const now = new Date();
+            const minutes = now.getHours() * 60 + now.getMinutes();
+            const label = slotLabel(minutes);
+            const slot = document.querySelector(`#calendar-container [data-date="${formatDateISO(now)}"][data-time="${slotLabel(minutes - minutes % SLOT_MINUTES)}"]`);
+            if (!slot) return;
+            const line = document.createElement('div');
+            line.className = 'now-line';
+            line.style.top = `${(minutes % SLOT_MINUTES) / SLOT_MINUTES * SLOT_HEIGHT}px`;
+            line.title = `Il est ${label}`;
+            line.innerHTML = `<span>${label}</span>`;
+            slot.appendChild(line);
+        }
+
         function renderTimeLabelHTML(min) {
-            return `<div class="py-1 pr-2 text-right text-[11px] ${min % 60 ? 'text-slate-400' : 'font-semibold text-slate-500'} border-b border-slate-100 bg-white select-none"
-                         style="position:sticky;left:0;z-index:1">${slotLabel(min)}</div>`;
+            return `<div class="pr-2 text-right text-[11px] ${min % 60 ? 'text-slate-400' : 'font-semibold text-slate-600'} border-b ${(min + SLOT_MINUTES) % 60 ? 'border-slate-100' : 'border-slate-300'} bg-white select-none"
+                         style="position:sticky;left:0;z-index:5;height:${SLOT_HEIGHT}px">${slotLabel(min)}</div>`;
         }
         function eventsOfDay(dateISO) {
             return state.events
@@ -1536,7 +1626,7 @@
 
         function renderDayViewHTML(dateISO) {
             const dayEvents = eventsOfDay(dateISO);
-            const rows = halfHourSlots(dayEvents)
+            const rows = daySlots(dayEvents)
                 .map(min => renderTimeLabelHTML(min) + renderSlotHTML(dateISO, min, dayEvents, false)).join('');
             const clearBtnHTML = dayEvents.length > 0
                 ? `<button type="button" onclick="openClearDayModal('${dateISO}')" class="w-full py-2.5 px-4 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold flex items-center justify-center gap-1.5 transition">
@@ -1566,13 +1656,13 @@
                         ${perDay[i].length ? `<button type="button" onclick="openClearDayModal('${dates[i]}')" class="p-1 text-rose-500 hover:bg-rose-50 rounded-lg" title="Tout supprimer ce jour"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>` : ''}
                     </div>`;
             }).join('');
-            const rows = halfHourSlots(perDay.flat())
+            const rows = daySlots(perDay.flat())
                 .map(min => renderTimeLabelHTML(min) + dates.map((d, i) => renderSlotHTML(d, min, perDay[i], true)).join('')).join('');
             return `
                 <div class="p-2 sm:p-5">
                     <div class="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-x-auto">
                         <div style="display:grid;grid-template-columns:56px repeat(7,minmax(0,1fr));min-width:700px">
-                            <div class="border-b border-slate-200 bg-white" style="position:sticky;left:0;z-index:1"></div>
+                            <div class="border-b border-slate-200 bg-white" style="position:sticky;left:0;z-index:5"></div>
                             ${header}
                             ${rows}
                         </div>
@@ -1581,32 +1671,30 @@
             `;
         }
 
-        function renderEventChipHTML(ev, compact = false) {
+        function renderEventChipHTML(ev, compact, style, length) {
             const c = COLOR_MAP[ev.color] || COLOR_MAP.indigo;
             const completedClass = ev.completed ? 'line-through opacity-65' : '';
-            const durationLabel = ev.duration ? `${ev.duration}m` : '';
+            const end = minutesOf(ev.time) + length;
+            const range = `${ev.time || '09:00'} – ${slotLabel(end % (24 * 60))}`;
+            const short = length < 30; // une seule ligne
             return `
                 <div draggable="true"
                      ondragstart="handleEventDragStart(event, '${ev.id}')"
                      ondragend="handleDragEnd(event)"
                      onclick="openEventDetail('${ev.id}')"
-                     class="rounded-xl border ${c.border} ${c.bg} p-2 cursor-pointer hover:shadow-xs transition select-none space-y-1">
-                    <div class="flex ${compact ? 'flex-col items-start' : 'items-center justify-between'} gap-1.5">
-                        <div class="flex items-center gap-1.5 min-w-0 max-w-full">
-                            <button type="button"
-                                    onclick="event.stopPropagation(); toggleEventComplete('${ev.id}')"
-                                    class="w-4 h-4 rounded-full border ${c.border} bg-white flex items-center justify-center shrink-0 hover:scale-105 transition"
-                                    title="Marquer comme terminé">
-                                ${ev.completed ? `<span class="w-2.5 h-2.5 rounded-full ${c.dot}"></span>` : ''}
-                            </button>
-                            <span class="text-[11px] font-bold ${c.text} truncate ${completedClass}">${escapeHTML(ev.title || 'Sans titre')}</span>
-                        </div>
-                        <span class="text-[10px] font-semibold text-slate-500 shrink-0">${escapeHTML(ev.time || '09:00')}</span>
+                     title="${escapeHTML(ev.title || 'Sans titre')} (${escapeHTML(range)})"
+                     style="${style}"
+                     class="cal-chip rounded-lg border ${c.border} ${c.bg} px-1.5 overflow-hidden cursor-pointer hover:shadow-xs select-none">
+                    <div class="flex items-center gap-1.5 min-w-0" style="line-height:16px">
+                        <button type="button"
+                                onclick="event.stopPropagation(); toggleEventComplete('${ev.id}')"
+                                class="w-3.5 h-3.5 rounded-full border ${c.border} bg-white flex items-center justify-center shrink-0"
+                                title="Marquer comme terminé">
+                            ${ev.completed ? `<span class="w-2 h-2 rounded-full ${c.dot}"></span>` : ''}
+                        </button>
+                        <span class="text-[11px] font-bold ${c.text} truncate ${completedClass}">${escapeHTML(ev.title || 'Sans titre')}</span>
                     </div>
-                    ${compact ? '' : `<div class="flex items-center justify-between text-[10px] text-slate-500 pl-5">
-                        <span>${ev.type === 'habit' ? 'Habitude' : 'Tâche'}</span>
-                        ${durationLabel ? `<span>${durationLabel}</span>` : ''}
-                    </div>`}
+                    ${short ? '' : `<div class="text-[10px] font-semibold text-slate-500 truncate">${escapeHTML(compact ? ev.time || '09:00' : `${range} • ${ev.type === 'habit' ? 'Habitude' : 'Tâche'}`)}</div>`}
                 </div>
             `;
         }
@@ -1996,15 +2084,18 @@
         window.handleTemplateDragStart = function(e, tplId) {
             e.dataTransfer.setData('text/plain', JSON.stringify({ source: 'template', id: tplId }));
             e.currentTarget.classList.add('dragging-item');
+            setTimeout(() => document.body.classList.add('is-dragging'));
         };
 
         window.handleEventDragStart = function(e, eventId) {
             e.dataTransfer.setData('text/plain', JSON.stringify({ source: 'event', id: eventId }));
             e.currentTarget.classList.add('dragging-item');
+            setTimeout(() => document.body.classList.add('is-dragging'));
         };
 
         window.handleDragEnd = function(e) {
             e.currentTarget.classList.remove('dragging-item');
+            document.body.classList.remove('is-dragging');
             document.querySelectorAll('.drop-zone-active').forEach(el => el.classList.remove('drop-zone-active'));
         };
 
@@ -2019,6 +2110,7 @@
 
         window.handleCalendarDrop = async function(e, targetDateISO, targetTimeStr) {
             e.preventDefault();
+            document.body.classList.remove('is-dragging');
             e.currentTarget.classList.remove('drop-zone-active');
             const raw = e.dataTransfer.getData('text/plain');
             if (!raw) return;
@@ -2546,6 +2638,7 @@
             if (document.visibilityState === 'visible') {
                 requestKeepScreenAwake();
                 checkScheduledAlarms();
+                updateNowLine();
             }
         });
 
