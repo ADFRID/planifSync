@@ -1512,7 +1512,7 @@
                     <div class="flex flex-col bg-white rounded-2xl border ${isToday ? 'border-indigo-400 ring-2 ring-indigo-100' : 'border-slate-200'} shadow-2xs min-h-[320px] transition"
                          ondragover="handleCalendarDragOver(event)"
                          ondragleave="handleCalendarDragLeave(event)"
-                         ondrop="handleCalendarDrop(event, '${dateISO}', '09:00')">
+                         ondrop="handleCalendarDrop(event, '${dateISO}', null)">
                         <div class="px-3 py-2.5 border-b border-slate-100 flex items-center justify-between ${isToday ? 'bg-indigo-50/70 rounded-t-2xl' : ''}">
                             <div class="flex items-center gap-1.5">
                                 <span class="text-xs font-bold uppercase ${isToday ? 'text-indigo-600' : 'text-slate-500'}">${dayName}</span>
@@ -1965,24 +1965,27 @@
             try { payload = JSON.parse(raw); } catch (err) { return; }
 
             if (payload.source === 'event' && payload.id) {
+                const existingEvent = state.events.find(ev => ev.id === payload.id);
+                const preservedTime = targetTimeStr || (existingEvent && existingEvent.time) || '09:00';
                 await moveScheduledEvent(payload.id, targetDateISO, targetTimeStr);
-                showToast(`Déplacé au ${targetDateISO} (${targetTimeStr})`);
+                showToast(`Déplacé au ${targetDateISO} (${preservedTime})`);
             } else if (payload.source === 'template' && payload.id) {
                 const tpl = state.templates.find(t => t.id === payload.id);
                 if (!tpl) return;
+                const finalTime = targetTimeStr || tpl.time || (tpl.type === 'habit' ? '08:00' : '09:00');
                 await createScheduledEvent({
                     templateId: tpl.id,
                     title: tpl.title,
                     type: tpl.type,
                     color: tpl.color || 'indigo',
                     date: targetDateISO,
-                    time: targetTimeStr || tpl.time || '09:00',
+                    time: finalTime,
                     duration: tpl.duration || 60,
                     description: tpl.description || '',
                     attachments: tpl.attachments || [],
                     completed: false
                 });
-                showToast(`« ${tpl.title} » planifié le ${targetDateISO}`);
+                showToast(`« ${tpl.title} » planifié le ${targetDateISO} à ${finalTime}`);
             }
         };
 
