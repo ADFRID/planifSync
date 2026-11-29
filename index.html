@@ -993,7 +993,7 @@
                 console.warn("Préférences cloud non lues:", err);
             }
         }
-        const VAPID_PUBLIC_KEY = "BM0X4hj-4tldSxGLhKxb4vsrF6gmhEMbCZ7SlIvdVNayQYUOtUdCxhMjZBBiJwckUAZwbSmGntHEJInwMbMOCeg";
+        const VAPID_PUBLIC_KEY = "BO27g9z9JKJmqa0krlgdbL4B0CM6g822A0U61U473P6pl1i3C5YkHwpnbT9Qc3S6Iu5oUIreMzI3fgzmj12BJ5I";
         async function initApp() {
             initSavedSpaceUI();
             lucide.createIcons();
@@ -1025,6 +1025,7 @@
                             initSavedSpaceUI();
                             updateSyncStatus(true, "Synchronisé (Cloud)");
                             setupRealtimeListeners();
+                            savePushSubscription();
                         }
                     });
                 } catch (err) {
@@ -1080,10 +1081,13 @@
             if (unsubscribeTemplates) unsubscribeTemplates();
             if (unsubscribeEvents) unsubscribeEvents();
             if (unsubscribeKanban) unsubscribeKanban();
+            state.eventsLoaded = false;
+            state.templatesLoaded = false;
 
             const seedKey = 'seeded_' + (syncSpaceCode || currentUser.uid);
 
-            unsubscribeTemplates = onSnapshot(getTemplatesCollectionRef(), (snapshot) => {
+            unsubscribeTemplates = onSnapshot(getTemplatesCollectionRef(), { includeMetadataChanges: true }, (snapshot) => {
+                if (!snapshot.metadata.fromCache) state.templatesLoaded = true;
                 const items = [];
                 snapshot.forEach((docSnap) => {
                     items.push({ id: docSnap.id, ...docSnap.data() });
@@ -1107,12 +1111,17 @@
                 console.error("Erreur lecture templates:", error);
             });
 
-            unsubscribeEvents = onSnapshot(getEventsCollectionRef(), (snapshot) => {
+            unsubscribeEvents = onSnapshot(getEventsCollectionRef(), { includeMetadataChanges: true }, (snapshot) => {
                 const items = [];
                 snapshot.forEach((docSnap) => {
                     items.push({ id: docSnap.id, ...docSnap.data() });
                 });
                 state.events = items;
+                // Premier chargement fait à partir du serveur : on peut planifier les habitudes.
+                if (!state.eventsLoaded && !snapshot.metadata.fromCache) {
+                    state.eventsLoaded = true;
+                    ensureHabitsScheduled();
+                }
                 renderCalendar();
                 if (state.selectedEventId) {
                     const updated = state.events.find(e => e.id === state.selectedEventId);
@@ -1247,7 +1256,15 @@
             }
         }
 
+        let habitsRunning = false;
         async function ensureHabitsScheduled() {
+            if (db && currentUser && !(state.eventsLoaded && state.templatesLoaded)) return;
+            if (habitsRunning) return;
+            habitsRunning = true;
+            try { await scheduleHabits(); } finally { habitsRunning = false; }
+        }
+
+        async function scheduleHabits() {
             const activeHabitIds = new Set(
                 state.templates.filter(t => t.type === 'habit').map(t => t.id)
             );
@@ -1278,6 +1295,14 @@
             const habits = state.templates.filter(t => t.type === 'habit');
             for (const habit of habits) {
                 await syncHabitOccurrencesToCalendar(habit, state.currentDate);
+                // Semaine en cours et suivante, pour que les rappels existent à l'avance.
+                const nextWeek = new Date();
+                nextWeek.setDate(nextWeek.getDate() + 7);
+                for (const ref of [new Date(), nextWeek]) {
+                    if (formatDateISO(getWeekDays(ref)[0]) !== formatDateISO(getWeekDays(state.currentDate)[0])) {
+                        await syncHabitOccurrencesToCalendar(habit, ref);
+                    }
+                }
             }
             renderCalendar();
         }
@@ -2359,34 +2384,36 @@
         async function registerLocalServiceWorker() {
             if (!('serviceWorker' in navigator)) return;
             try {
-                // Enregistre un Service Worker léger via Blob pour déclencher swRegistration.showNotification()
-                const swCode = `
-                    self.addEventListener('install', (event) => {
-                        self.skipWaiting();
-                    });
-                    self.addEventListener('activate', (event) => {
-                        event.waitUntil(self.clients.claim());
-                    });
-                    self.addEventListener('notificationclick', (event) => {
-                        event.notification.close();
-                        event.waitUntil(
-                            self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
-                                if (clientList.length > 0) {
-                                    return clientList[0].focus();
-                                }
-                                if (self.clients.openWindow) {
-                                    return self.clients.openWindow('./');
-                                }
-                            })
-                        );
-                    });
-                `;
-                const blob = new Blob([swCode], { type: 'application/javascript' });
-                const swUrl = URL.createObjectURL(blob);
-                swRegistration = await navigator.serviceWorker.register(swUrl);
-                URL.revokeObjectURL(swUrl);
+                await navigator.serviceWorker.register('./sw.js');
+                swRegistration = await navigator.serviceWorker.ready;
             } catch (err) {
                 console.warn("Service Worker non enregistré:", err);
+            }
+        }
+
+        // Abonne cet appareil aux rappels envoyés même quand l'application est fermée.
+        async function savePushSubscription() {
+            if (!('Notification' in window) || Notification.permission !== 'granted') return false;
+            if (!db || !currentUser || !syncSpaceCode || !('serviceWorker' in navigator) || !('PushManager' in window)) return false;
+            try {
+                const reg = await navigator.serviceWorker.ready;
+                const b64 = VAPID_PUBLIC_KEY.replace(/-/g, '+').replace(/_/g, '/');
+                const key = Uint8Array.from(atob(b64 + '='.repeat((4 - b64.length % 4) % 4)), c => c.charCodeAt(0));
+                let sub = await reg.pushManager.getSubscription();
+                // Si la clé a changé, l'ancien abonnement doit être recréé.
+                const old = sub && sub.options.applicationServerKey;
+                if (old && new Uint8Array(old).join() !== key.join()) { await sub.unsubscribe(); sub = null; }
+                if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+                const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(sub.endpoint));
+                const id = Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join('');
+                const { endpoint, keys } = sub.toJSON();
+                await setDoc(doc(db, 'artifacts', appId, 'public', 'data', `push_${syncSpaceCode}`, id),
+                    { endpoint, p256dh: keys.p256dh, auth: keys.auth, updatedAt: Date.now() });
+                return true;
+            } catch (err) {
+                console.error("Abonnement aux notifications impossible:", err);
+                showToast("Abonnement impossible : " + (err.code || err.name));
+                return false;
             }
         }
 
@@ -2479,7 +2506,8 @@
             await registerLocalServiceWorker();
             await requestKeepScreenAwake();
             if (perm === 'granted') {
-                showToast("Notifications activées !");
+                if (await savePushSubscription()) showToast("Notifications activées sur cet appareil !");
+                else if (!syncSpaceCode) showToast("Choisissez d'abord un espace partagé.");
                 await sendSystemAlertNotification("PlanifySync — Notifications activées", "Vous recevrez les alertes de rappel à l'heure prévue.");
             } else {
                 showToast("Autorisation refusée ou en attente.");
@@ -2569,6 +2597,7 @@
                     console.warn("Erreur sauvegarde espace:", err);
                 }
                 setupRealtimeListeners();
+                await savePushSubscription();
             }
             showToast(syncSpaceCode ? `Espace « ${syncSpaceCode} » activé` : "Espace personnel activé");
         };
