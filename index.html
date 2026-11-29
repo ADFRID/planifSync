@@ -750,27 +750,27 @@
     <!-- ========================================================================= -->
     <!-- MODALE 2 : DÉTAILS D'UNE TÂCHE PLANIFIÉE                                  -->
     <!-- ========================================================================= -->
-    <div id="event-detail-modal" class="hidden fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
-        <div class="bg-white w-full sm:max-w-lg rounded-t-3xl sm:rounded-2xl shadow-2xl border border-slate-200 max-h-[90vh] flex flex-col overflow-hidden">
+    <div id="event-detail-modal" class="hidden fixed inset-0 z-[2147483647] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
+        <div class="bg-white w-full sm:max-w-lg rounded-2xl shadow-2xl border border-slate-200 max-h-[88dvh] flex flex-col overflow-hidden">
             
-            <div id="detail-color-bar" class="h-2.5 w-full bg-indigo-500"></div>
+            <div id="detail-color-bar" class="h-2.5 w-full bg-indigo-500 shrink-0"></div>
 
-            <div class="px-5 pt-4 pb-3 border-b border-slate-100 flex items-start justify-between gap-3">
-                <div>
+            <div class="px-4 sm:px-5 pt-3.5 pb-3 border-b border-slate-100 flex items-start justify-between gap-3 shrink-0">
+                <div class="min-w-0">
                     <div class="flex items-center space-x-2 mb-1">
                         <span id="detail-type-badge" class="px-2 py-0.5 rounded-md text-[11px] font-bold uppercase tracking-wide bg-indigo-50 text-indigo-600">Tâche</span>
                         <span id="detail-datetime" class="text-xs font-medium text-slate-500 flex items-center gap-1">
                             <i data-lucide="clock" class="w-3.5 h-3.5"></i> 09:00
                         </span>
                     </div>
-                    <h3 id="detail-title" class="font-bold text-xl text-slate-900 leading-snug">Titre de la tâche</h3>
+                    <h3 id="detail-title" class="font-bold text-lg sm:text-xl text-slate-900 leading-snug break-words">Titre de la tâche</h3>
                 </div>
                 <button onclick="closeDetailModal()" class="p-2 text-slate-400 hover:text-slate-600 rounded-xl hover:bg-slate-100 shrink-0">
                     <i data-lucide="x" class="w-5 h-5"></i>
                 </button>
             </div>
 
-            <div class="p-5 overflow-y-auto space-y-5 flex-1">
+            <div class="p-4 sm:p-5 overflow-y-auto space-y-4 flex-1 min-h-0">
                 <div>
                     <h4 class="text-xs font-bold uppercase tracking-wider text-slate-400 mb-1.5">Description & Notes</h4>
                     <div id="detail-description" class="text-sm text-slate-700 whitespace-pre-wrap break-words bg-slate-50 p-3.5 rounded-xl border border-slate-100 leading-relaxed">
@@ -789,7 +789,7 @@
                 </div>
             </div>
 
-            <div class="px-5 py-3.5 bg-slate-50 border-t border-slate-200/80 flex flex-wrap items-center justify-between gap-2 shrink-0">
+            <div class="px-4 sm:px-5 py-3 bg-slate-50 border-t border-slate-200/80 flex flex-wrap items-center justify-between gap-2 shrink-0">
                 <div class="flex items-center space-x-1">
                     <button onclick="deleteCurrentDetailEvent()" class="px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold text-rose-600 hover:bg-rose-50 flex items-center space-x-1 transition">
                         <i data-lucide="trash-2" class="w-4 h-4"></i>
@@ -798,11 +798,11 @@
                 </div>
                 
                 <div class="flex items-center space-x-2 ml-auto">
-                    <button onclick="editCurrentDetailEvent()" class="px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 flex items-center space-x-1.5 transition">
+                    <button onclick="editCurrentDetailEvent()" class="px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 flex items-center space-x-1.5 transition">
                         <i data-lucide="pencil" class="w-4 h-4"></i>
                         <span>Modifier</span>
                     </button>
-                    <button onclick="toggleCompleteDetailEvent()" id="detail-complete-btn" class="px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm flex items-center space-x-1.5 transition">
+                    <button onclick="toggleCompleteDetailEvent()" id="detail-complete-btn" class="px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm flex items-center space-x-1.5 transition">
                         <i data-lucide="check-circle-2" class="w-4 h-4"></i>
                         <span>Terminer</span>
                     </button>
@@ -1561,6 +1561,7 @@
                 const tpl = state.templates.find(t => t.id === payload.id);
                 if (tpl) {
                     await createScheduledEvent({
+                        templateId: tpl.id,
                         title: tpl.title,
                         type: tpl.type,
                         color: tpl.color,
@@ -1590,6 +1591,7 @@
                 const tpl = state.templates.find(t => t.id === payload.id);
                 if (tpl) {
                     await createScheduledEvent({
+                        templateId: tpl.id,
                         title: tpl.title,
                         type: tpl.type,
                         color: tpl.color,
@@ -2063,6 +2065,7 @@
                 } else {
                     if (dateVal) {
                         await createScheduledEvent({
+                            templateId: savedTemplateObj.id,
                             ...payload,
                             date: dateVal,
                             completed: false
@@ -2081,6 +2084,35 @@
             }
 
             closeTaskModal();
+        };
+
+        window.editTemplate = function(id) {
+            const tpl = state.templates.find(t => t.id === id);
+            if (tpl) openTaskModal(tpl, '', tpl.time, 'template');
+        };
+
+        window.deleteTemplate = async function(id) {
+            const tpl = state.templates.find(t => t.id === id);
+            const matchesDeletedTemplate = (ev) => {
+                if (ev.habitId === id || ev.templateId === id) return true;
+                if (tpl && ev.title === tpl.title && ev.type === tpl.type) return true;
+                return false;
+            };
+            const linkedEvents = state.events.filter(matchesDeletedTemplate);
+
+            if (db && currentUser) {
+                await deleteDoc(doc(getTemplatesCollectionRef(), id));
+                for (const ev of linkedEvents) {
+                    await deleteDoc(doc(getEventsCollectionRef(), ev.id));
+                }
+            } else {
+                state.templates = state.templates.filter(t => t.id !== id);
+                state.events = state.events.filter(ev => !matchesDeletedTemplate(ev));
+                renderCalendar();
+                renderSidebarTemplates();
+                renderAllTemplates();
+            }
+            showToast(tpl?.type === 'habit' ? "Habitude et tous ses créneaux supprimés." : "Tâche et ses créneaux supprimés du calendrier.");
         };
 
         window.editTemplate = function(id) {
@@ -2272,6 +2304,7 @@
             const timeVal = document.getElementById('schedule-prompt-time').value || '09:00';
             if (tpl && dateVal) {
                 await createScheduledEvent({
+                    templateId: tpl.id,
                     title: tpl.title,
                     type: tpl.type,
                     color: tpl.color,
